@@ -467,6 +467,11 @@ h1, h2, h3 { margin-top: 0; }
 .analytics-bar-track { background: #edf1ed; height: 15px; border-radius: 4px; overflow: hidden; }
 .analytics-bar-fill { background: var(--green-light); height: 100%; }
 #analyticsChart { max-height: 420px; overflow-y: auto; }
+#rewardForm { display:grid; gap:14px; }
+#rewardForm label { display:grid; gap:6px; font-size:14px; }
+#rewardPlayer { width:100%; padding:12px; border:1px solid var(--border); border-radius:8px; background:white; font:inherit; }
+.reward-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+#rewardHistory > div { padding:15px 0; border-bottom:1px solid var(--border); overflow-wrap:anywhere; white-space:pre-wrap; }
 </style>
 </head>
 
@@ -630,12 +635,26 @@ h1, h2, h3 { margin-top: 0; }
     </section>
 
     <section id="page-rewards" hidden>
-      <div class="placeholder">
-        <h2>Управление наградами</h2>
-        <p class="muted">
-          Система выдачи наград пока не подключена.
-        </p>
+      <div class="card analytics-block">
+        <h3>Выдать награду</h3>
+        <form id="rewardForm">
+          <input id="rewardSearch" placeholder="Поиск по имени или ID игрока">
+          <label>Игрок<select id="rewardPlayer" required></select></label>
+          <div id="rewardBalance" class="muted"></div>
+          <div class="reward-grid">
+            <label>Монеты<input name="coins" type="number" min="0" max="2147483647" step="1" value="0" required></label>
+            <label>Жизни<input name="lives" type="number" min="0" max="2147483647" step="1" value="0" required></label>
+            <label>Отмена<input name="booster_undo" type="number" min="0" max="2147483647" step="1" value="0" required></label>
+            <label>Перемешивание<input name="booster_shuffle" type="number" min="0" max="2147483647" step="1" value="0" required></label>
+            <label>Дополнительная ячейка<input name="booster_extra_slot" type="number" min="0" max="2147483647" step="1" value="0" required></label>
+          </div>
+          <label>Причина<input name="reason" maxlength="500" placeholder="Например, компенсация"></label>
+          <label>Сообщение игроку<textarea name="message" maxlength="2000"></textarea></label>
+          <button id="rewardSend" type="submit">Выдать награду</button>
+          <p id="rewardStatus" role="status"></p>
+        </form>
       </div>
+      <div class="card"><h3>История наград</h3><button id="rewardRefresh">Обновить</button><p id="rewardHistoryStatus" class="muted"></p><div id="rewardHistory"></div></div>
     </section>
 
     <section id="page-settings" hidden>
@@ -729,10 +748,12 @@ function showPage(page) {
 
   if (page === "players") renderPlayers();
   if (page === "statistics") refreshAnalytics();
+  if (page === "rewards") { renderRewardPlayers(); refreshRewards(); }
 }
 
 function showLogin() {
   clearAnalytics();
+  clearRewards();
   generation++;
   admin = false;
   clearInterval(timer);
@@ -1140,6 +1161,7 @@ async function refresh() {
       if (!admin || generation !== session) return;
       profiles = nextProfiles;
       renderPlayers();
+      if (currentPage === "rewards") renderRewardPlayers();
     } catch (error) {
       if (!admin || generation !== session) return;
       profileError = error;
@@ -1157,6 +1179,7 @@ async function refresh() {
 
     if (currentPage === "support") await markRead();
     if (currentPage === "statistics") refreshAnalytics();
+    if (currentPage === "rewards") refreshRewards();
 
   } catch (error) {
     if (admin && generation === session) {
@@ -1330,6 +1353,67 @@ async function refreshAnalytics() {
 }
 $("analyticsPeriod").onchange=()=>{clearAnalytics();refreshAnalytics();};
 $("analyticsRefresh").onclick=refreshAnalytics;
+
+
+const rewardFields = {coins:"Монеты",lives:"Жизни",booster_undo:"Отмена",booster_shuffle:"Перемешивание",booster_extra_slot:"Доп. ячейка"};
+let rewardBusy=false, rewardLoading=false;
+function clearRewards(){
+  $("rewardForm").reset(); $("rewardPlayer").replaceChildren();
+  for(const id of ["rewardBalance","rewardStatus","rewardHistoryStatus","rewardHistory"]) $(id).replaceChildren();
+}
+function renderRewardPlayers(){
+  const select=$("rewardPlayer"), old=select.value, q=$("rewardSearch").value.trim().toLowerCase();
+  const placeholder=element("option","","Выберите игрока"); placeholder.value="";
+  select.replaceChildren(placeholder);
+  for(const p of profiles.filter(p=>(p.player_id+" "+(p.display_name||"")).toLowerCase().includes(q))){
+    const opt=element("option","",(p.display_name||"Игрок")+" — "+p.player_id); opt.value=p.player_id; select.append(opt);
+  }
+  select.value=old; if(select.selectedIndex<0) select.value=""; renderRewardBalance();
+}
+function renderRewardBalance(){
+  const p=profiles.find(p=>p.player_id===$("rewardPlayer").value);
+  $("rewardBalance").textContent=p ? "Уровень: "+(p.level??"—")+" · "+Object.entries(rewardFields).map(([k,v])=>v+": "+(p[k]??"—")).join(" · ") : "";
+  $("rewardSend").disabled=rewardBusy||!p;
+}
+async function refreshRewards(){
+  if(!admin||currentPage!=="rewards"||rewardLoading) return;
+  rewardLoading=true; const session=generation;
+  try {
+    const {data,error}=await db.from("player_rewards").select("*").order("created_at",{ascending:false}).order("id",{ascending:false}).limit(100);
+    if(error) throw error;
+    if(!admin||session!==generation) return;
+    $("rewardHistory").replaceChildren();
+    for(const r of data){
+      const p=profiles.find(p=>p.player_id===r.player_id), row=element("div");
+      row.append(element("strong","",(p?.display_name||"Игрок")+" — "+r.player_id),element("div","",Object.entries(rewardFields).filter(([k])=>r[k]).map(([k,v])=>v+": +"+r[k]).join(" · ")),element("div","", "Статус: "+({pending:"Ожидает получения",claimed:"Получена"}[r.status]||r.status)),element("div","muted",formatDate(r.created_at)+(r.claimed_at?" · Получена: "+formatDate(r.claimed_at):"")));
+      if(r.reason) row.append(element("div","","Причина: "+r.reason)); if(r.message) row.append(element("div","","Сообщение: "+r.message));
+      $("rewardHistory").append(row);
+    }
+    $("rewardHistoryStatus").textContent=data.length?"Последние "+data.length+" наград":"Наград пока нет";
+  } catch(e){if(admin&&session===generation) $("rewardHistoryStatus").textContent="Ошибка: "+e.message;}
+  finally{rewardLoading=false;}
+}
+$("rewardSearch").oninput=renderRewardPlayers;
+$("rewardPlayer").onchange=renderRewardBalance;
+$("rewardRefresh").onclick=refreshRewards;
+$("rewardForm").onsubmit=async e=>{
+  e.preventDefault(); if(!admin||rewardBusy) return;
+  const form=e.currentTarget, player=$("rewardPlayer").value, session=generation;
+  if(!profiles.some(p=>p.player_id===player)) return;
+  const payload={player_id:player,status:"pending"};
+  for(const k of Object.keys(rewardFields)){const n=form.elements[k].valueAsNumber;if(!Number.isInteger(n)||n<0||n>2147483647)return;payload[k]=n;}
+  if(!Object.keys(rewardFields).some(k=>payload[k]>0)){ $("rewardStatus").textContent="Укажите хотя бы одну награду.";return; }
+  payload.reason=form.elements.reason.value.trim()||null; payload.message=form.elements.message.value.trim()||null;
+  if(!confirm("Выдать награду игроку "+player+"?\n"+Object.entries(rewardFields).filter(([k])=>payload[k]).map(([k,v])=>v+": +"+payload[k]).join("\n")))return;
+  rewardBusy=true; renderRewardBalance();
+  try{const {error}=await db.from("player_rewards").insert(payload);if(error)throw error;
+    if(!admin||session!==generation)return;
+    for(const k of Object.keys(rewardFields))form.elements[k].value=0;
+    form.elements.reason.value="";form.elements.message.value="";
+    $("rewardStatus").textContent="Награда создана. Ожидает получения игроком."; await refreshRewards();
+  }catch(e){if(admin&&session===generation)$("rewardStatus").textContent="Ошибка выдачи: "+e.message;}
+  finally{rewardBusy=false;renderRewardBalance();}
+};
 
 checkAdmin();
 </script>
