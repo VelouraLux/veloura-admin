@@ -474,6 +474,7 @@ h1, h2, h3 { margin-top: 0; }
 #rewardHistory > div { padding:15px 0; border-bottom:1px solid var(--border); overflow-wrap:anywhere; white-space:pre-wrap; }
 .tx-toolbar {display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:16px}.tx-toolbar input{flex:1;min-width:180px}.tx-toolbar select{font:inherit;padding:12px;border:1px solid var(--border);border-radius:8px;background:white}.tx-item{padding:18px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}.tx-item p{margin:7px 0}.tx-item details{margin:10px 0}.tx-item pre{white-space:pre-wrap;overflow-wrap:anywhere}.tx-actions{display:flex;gap:8px;flex-wrap:wrap}.tx-failed{color:#a52d2d}.tx-completed{color:#205b49}
 .progress-panel{margin-top:20px}.progress-panel form{display:grid;gap:12px}.progress-panel label{display:grid;gap:6px}.progress-panel .tx-actions button{flex:1}.progress-panel textarea{min-height:75px}.progress-panel .muted{overflow-wrap:anywhere}
+.progress-state{font-weight:bold}.progress-state-pending{color:#946200}.progress-state-processing{color:#2563a6}.progress-state-applied{color:#205b49}.progress-state-cancelled{color:#a52d2d}.progress-cancel{background:#a52d2d}
 </style>
 </head>
 
@@ -1502,8 +1503,8 @@ async function resolveTx(t,b){
  finally{txIssuing.delete(t.id);if(admin&&generation===session){refreshTransactions();refreshTxBadge();}}
 }
 
-let progressPlayer="", progressRequest=0, progressBusy=false, progressPending=true, progressKnown=false;
-function closeProgress(){progressPlayer="";progressRequest++;progressPending=true;progressKnown=false;$("progressPanel").hidden=true;$("progressForm").reset();for(const id of ["progressIdentity","progressCurrent","progressPreview","progressStatus","progressHistoryStatus","progressHistory"])$(id).replaceChildren();}
+let progressPlayer="", progressRequest=0, progressBusy=false, progressPending=true, progressKnown=false, progressLastCreated=null;
+function closeProgress(){progressLastCreated=null;progressPlayer="";progressRequest++;progressPending=true;progressKnown=false;$("progressPanel").hidden=true;$("progressForm").reset();for(const id of ["progressIdentity","progressCurrent","progressPreview","progressStatus","progressHistoryStatus","progressHistory"])$(id).replaceChildren();}
 function progressProfile(){return profiles.find(p=>p.player_id===progressPlayer);}
 function renderProgress(){
  if(!progressPlayer)return;
@@ -1514,6 +1515,7 @@ function renderProgress(){
  const valid=Number.isInteger(level)&&level>=1;
  $("progressPrev").disabled=progressBusy||!valid||level<=1;
  $("progressNext").disabled=progressBusy||!valid||level>=2147483647;
+ $("progressHistory").querySelectorAll("button.progress-cancel").forEach(b=>b.disabled=progressBusy||!progressKnown);
  $("progressSend").disabled=progressBusy||!progressKnown||progressPending||!valid||!Number.isInteger(target)||target<1||target>2147483647||target===level||!$("progressReason").value.trim();
 }
 function openProgress(id){if(!admin||progressBusy)return;closeProgress();progressPlayer=id;$("progressPanel").hidden=false;const p=progressProfile();$("progressTarget").value=p?.level??"";renderProgress();refreshProgress();$("progressPanel").scrollIntoView({behavior:"smooth",block:"start"});}
@@ -1522,12 +1524,24 @@ async function refreshProgress(){
  const id=progressPlayer,session=generation,request=++progressRequest;
  const valid=()=>admin&&generation===session&&progressPlayer===id&&request===progressRequest;
  try{
- const [history,pending]=await Promise.all([db.from("player_progress_commands").select("*").eq("player_id",id).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(100),db.from("player_progress_commands").select("id",{count:"exact",head:true}).eq("player_id",id).eq("status","pending")]);
+ const [history,pending]=await Promise.all([db.from("player_progress_commands").select("*").eq("player_id",id).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(100),db.from("player_progress_commands").select("id",{count:"exact",head:true}).eq("player_id",id).in("status",["pending","processing"])]);
  if(!valid())return;if(history.error)throw history.error;if(pending.error)throw pending.error;
  progressPending=pending.count>0;progressKnown=true;
  $("progressHistory").replaceChildren();
- for(const c of history.data){const row=element("div","tx-item");row.append(element("strong","",(c.previous_level??"—")+" → "+c.target_level),element("p","", "Статус: "+({pending:"Ожидает применения",applied:"Применена",cancelled:"Отменена",failed:"Ошибка"}[c.status]||c.status)),element("p","","Причина: "+c.reason),element("p","muted","Создана: "+new Date(c.created_at).toLocaleString("ru-RU")));if(c.applied_at)row.append(element("p","","Применена: "+new Date(c.applied_at).toLocaleString("ru-RU")+" · Уровень: "+c.applied_level));if(c.cancelled_at)row.append(element("p","muted","Отменена: "+new Date(c.cancelled_at).toLocaleString("ru-RU")));if(c.error_message)row.append(element("p","tx-failed",c.error_message));$("progressHistory").append(row);}
- $("progressHistoryStatus").textContent=(progressPending?"Есть ожидающая команда. Дождитесь её выполнения. ":"")+(history.data.length?"Последние записи: "+history.data.length:"История пока пуста");
+ const labels={pending:"Ожидает выполнения",processing:"Выполняется",applied:"Применена",cancelled:"Отменена"};
+ for(const c of history.data){
+   const row=element("div","tx-item");
+   row.append(element("strong","",(c.previous_level??"—")+" → "+c.target_level),element("p","progress-state progress-state-"+c.status,"Статус: "+(labels[c.status]||c.status)),element("p","","Причина: "+c.reason),element("p","muted","Создана: "+new Date(c.created_at).toLocaleString("ru-RU")));
+   if(c.processing_at)row.append(element("p","muted","Начало выполнения: "+new Date(c.processing_at).toLocaleString("ru-RU")));
+   if(c.applied_at)row.append(element("p","","Применена: "+new Date(c.applied_at).toLocaleString("ru-RU")+" · Уровень: "+c.applied_level));
+   if(c.cancelled_at)row.append(element("p","muted","Отменена: "+new Date(c.cancelled_at).toLocaleString("ru-RU")));
+   if(c.error_message)row.append(element("p","tx-failed",c.error_message));
+   if(c.status==="pending") {const button=element("button","progress-cancel","Отменить команду");button.type="button";button.disabled=progressBusy;button.onclick=()=>cancelProgress(c);row.append(button);}
+   $("progressHistory").append(row);
+ }
+ const latest=history.data.find(c=>c.id===progressLastCreated);
+ if(latest && !progressBusy) $("progressStatus").textContent="Команда: "+(labels[latest.status]||latest.status)+".";
+ $("progressHistoryStatus").textContent=(progressPending?"Есть ожидающая или выполняющаяся команда. Новую можно создать после её завершения. ":"")+(history.data.length?"Последние записи: "+history.data.length:"История пока пуста");
  }catch(e){if(valid()){progressKnown=false;$("progressHistoryStatus").textContent="Ошибка: "+e.message;}}finally{if(valid())renderProgress();}
 }
 $("progressClose").onclick=()=>{if(!progressBusy)closeProgress();};
@@ -1540,10 +1554,24 @@ $("progressForm").onsubmit=async e=>{
  const id=progressPlayer,session=generation,target=$("progressTarget").valueAsNumber,reason=$("progressReason").value.trim();
  if(!confirm("Назначить уровень "+target+" игроку "+id+"?\nПричина: "+reason))return;
  progressBusy=true;renderProgress();
- try{const {data,error}=await db.rpc("create_progress_command",{p_player_id:id,p_target_level:target,p_reason:reason});if(error)throw error;if(data===false||data===null)throw Error("Сервер не подтвердил создание команды");if(!admin||generation!==session||progressPlayer!==id)return;progressPending=true;$("progressReason").value="";$("progressStatus").textContent="Команда создана. Ожидает применения в игре.";}
+ try{const {data,error}=await db.rpc("create_progress_command",{p_player_id:id,p_target_level:target,p_reason:reason});if(error)throw error;if(data===false||data===null)throw Error("Сервер не подтвердил создание команды");if(!admin||generation!==session||progressPlayer!==id)return;progressPending=true;progressLastCreated=data;$("progressReason").value="";$("progressStatus").textContent="Команда создана. Ожидает применения в игре.";}
  catch(e){if(admin&&generation===session&&progressPlayer===id){progressKnown=false;$("progressStatus").textContent="Не удалось подтвердить создание: "+e.message+". Проверьте историю перед повтором.";}}
  finally{progressBusy=false;if(admin&&generation===session&&progressPlayer===id){renderProgress();refreshProgress();}}
 };
+
+async function cancelProgress(c){
+ if(!admin||progressBusy||!progressKnown||currentPage!=="players"||c.player_id!==progressPlayer||c.status!=="pending")return;
+ if(!confirm("Отменить назначение уровня "+c.target_level+" игроку "+c.player_id+"?"))return;
+ const session=generation,id=progressPlayer;
+ const valid=()=>admin&&generation===session&&progressPlayer===id;
+ progressBusy=true;progressLastCreated=null;progressRequest++;renderProgress();
+ try{
+   const {data,error}=await db.rpc("cancel_progress_command",{p_command_id:c.id});
+   if(error)throw error;
+   if(valid())$("progressStatus").textContent=data===true?"Команда отменена.":"Отмена не выполнена: команда уже начала выполняться, завершена или недоступна.";
+ }catch(e){if(valid())$("progressStatus").textContent="Не удалось подтвердить отмену: "+e.message+". Проверьте историю.";}
+ finally{progressBusy=false;if(valid()){progressKnown=false;renderProgress();refreshProgress();}}
+}
 
 checkAdmin();
 </script>
