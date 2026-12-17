@@ -521,7 +521,7 @@ h1, h2, h3 { margin-top: 0; }
         <span class="nav-icon">◇</span> Награды
       </button>
 
-      <button data-page="transactions"><span class="nav-icon">▤</span> Транзакции</button>
+      <button data-page="transactions"><span class="nav-icon">▤</span> Транзакции <span id="navTxUnread" class="badge" hidden>0</span></button>
       <button data-page="settings">
         <span class="nav-icon">⚙</span> Настройки
       </button>
@@ -663,7 +663,7 @@ h1, h2, h3 { margin-top: 0; }
 <div class="card"><h3>История транзакций</h3><div class="tx-toolbar">
 <input id="txSearch" placeholder="Имя или ID игрока">
 <select id="txType"><option value="">Все типы</option></select>
-<select id="txStatus"><option value="">Все статусы</option><option value="pending">Ожидает</option><option value="completed">Завершена</option><option value="failed">Ошибка</option><option value="cancelled">Отменена</option><option value="refunded">Возврат</option></select>
+<select id="txStatus"><option value="">Все статусы</option><option value="pending">Ожидает</option><option value="completed">Завершена</option><option value="failed">Ошибка</option><option value="unresolved">Нерешённые ошибки</option><option value="cancelled">Отменена</option><option value="refunded">Возврат</option></select>
 <button id="txRefresh">Обновить</button></div><p id="txInfo" class="muted" role="status"></p><div id="txList"></div><div class="tx-actions"><button id="txPrev">Назад</button><button id="txNext">Далее</button></div></div>
 </section>
 <section id="page-settings" hidden>
@@ -1157,6 +1157,7 @@ async function refresh() {
   if (!admin || loading) return;
 
   loading = true;
+  refreshTxBadge();
   const session = generation;
 
   try {
@@ -1433,7 +1434,7 @@ $("rewardForm").onsubmit=async e=>{
 const txLabels={purchase:"Покупка",real_purchase:"Покупка за деньги",ad_reward:"Награда за рекламу",rewarded_ad:"Реклама",coin_purchase:"Покупка за монеты",level_reward:"Награда за уровень",booster_use:"Использование бустера",life_loss:"Потеря жизни",life_restore:"Восстановление жизни",admin_reward:"Подарок администрации",compensation:"Компенсация"};
 const txStatuses={pending:"Ожидает",completed:"Завершена",failed:"Ошибка",cancelled:"Отменена",refunded:"Возврат"};
 let txPage=0,txRequest=0,txIssuing=new Set();
-function clearTransactions(){txRequest++;txPage=0;$("txSearch").value="";$("txType").replaceChildren(new Option("Все типы",""));$("txStatus").value="";$("txList").replaceChildren();$("txInfo").textContent="";}
+function clearTransactions(){$("navTxUnread").hidden=true;$("navTxUnread").textContent="0";txRequest++;txPage=0;$("txSearch").value="";$("txType").replaceChildren(new Option("Все типы",""));$("txStatus").value="";$("txList").replaceChildren();$("txInfo").textContent="";}
 function txResources(v){if(v==null)return "Нет данных";return Object.entries(v).map(([k,n])=>(rewardFields[k]||k)+": "+String(n)).join(" · ")||"Нет данных";}
 function txMissing(t){const out={};for(const k of Object.keys(rewardFields)){const e=t.expected_resources?.[k],a=t.actual_resources?.[k];if(Number.isInteger(e)&&e>0&&Number.isInteger(a)&&a>=0&&e>a&&e-a<=2147483647)out[k]=e-a;}return out;}
 async function refreshTransactions(){
@@ -1444,7 +1445,9 @@ async function refreshTransactions(){
  try{
  const all=[];for(let offset=0;;offset+=500){const {data,error}=await db.from("player_transactions").select("*").order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+499);if(error)throw error;if(!valid())return;all.push(...data);if(data.length<500)break;}
  const types=[...new Set(all.map(t=>t.transaction_type))].sort();$("txType").replaceChildren(new Option("Все типы",""),...types.map(t=>new Option(txLabels[t]||t,t)));$("txType").value=types.includes(type)?type:"";
- const filtered=all.filter(t=>{const p=profiles.find(p=>p.player_id===t.player_id);return (t.player_id+" "+(p?.display_name||"")).toLowerCase().includes(search)&&(!type||t.transaction_type===type)&&(!st||t.status===st);});
+ const claimed=new Set();
+ if(st==="unresolved"){const ids=all.filter(t=>t.status==="failed"&&!t.resolved_at).map(t=>t.id);for(let i=0;i<ids.length;i+=100){const {data,error}=await db.from("player_rewards").select("transaction_id").in("transaction_id",ids.slice(i,i+100)).eq("status","claimed");if(error)throw error;if(!valid())return;data.forEach(r=>claimed.add(r.transaction_id));}}
+ const filtered=all.filter(t=>{const p=profiles.find(p=>p.player_id===t.player_id);return (t.player_id+" "+(p?.display_name||"")).toLowerCase().includes(search)&&(!type||t.transaction_type===type)&&(!st||(st==="unresolved"?t.status==="failed"&&!t.resolved_at&&!claimed.has(t.id):t.status===st));});
  txPage=Math.min(txPage,Math.max(0,Math.ceil(filtered.length/30)-1));const visible=filtered.slice(txPage*30,txPage*30+30);let rewards=[];
  if(visible.length){const {data,error}=await db.from("player_rewards").select("*").in("transaction_id",visible.map(t=>t.id));if(error)throw error;rewards=data;}
  if(!valid())return;$("txList").replaceChildren();
@@ -1453,14 +1456,33 @@ async function refreshTransactions(){
  if(t.price_amount!=null)item.append(element("p","","Стоимость: "+t.price_amount+" "+(t.currency||"")));if(t.description)item.append(element("p","",t.description));if(t.error_message)item.append(element("p","tx-failed",t.error_message));
  const details=element("details");details.append(element("summary","","Подробности"),element("pre","",JSON.stringify({id:t.id,source:t.source,external_id:t.external_id,product_id:t.product_id,balance_before:t.balance_before,balance_after:t.balance_after,completed_at:t.completed_at,metadata:t.metadata},null,2)));item.append(details);
  for(const r of linked)item.append(element("p","","Компенсация: "+({pending:"Ожидает получения",claimed:"Получена",cancelled:"Отменена"}[r.status]||r.status)+" · "+txResources(Object.fromEntries(Object.keys(rewardFields).filter(k=>r[k]>0).map(k=>[k,r[k]])))));
- if(!active&&t.status==="failed"&&t.verification_status==="verified"&&Object.keys(missing).length){const b=element("button","","Выдать компенсацию");b.disabled=txIssuing.has(t.id);b.onclick=()=>issueTxCompensation(t,missing,b);item.append(b);}else if(!active&&t.status==="failed")item.append(element("p","muted","Автокомпенсация недоступна: требуется подтверждение и точные данные о недостающих ресурсах."));
+ if(!t.resolved_at&&!active&&t.status==="failed"&&t.verification_status==="verified"&&Object.keys(missing).length){const b=element("button","","Выдать компенсацию");b.disabled=txIssuing.has(t.id);b.onclick=()=>issueTxCompensation(t,missing,b);item.append(b);}else if(!t.resolved_at&&!active&&t.status==="failed")item.append(element("p","muted","Автокомпенсация недоступна: требуется подтверждение и точные данные о недостающих ресурсах."));
+ if(t.resolved_at){item.append(element("p","tx-completed","Решена вручную: "+new Date(t.resolved_at).toLocaleString("ru-RU")),element("p","","Комментарий: "+(t.resolution_note||"—")));}
+ else if(t.status==="failed"&&active?.status==="claimed"){item.append(element("p","tx-completed","Решена: компенсация получена"));}
+ else if(t.status==="failed"){const b=element("button","","Отметить решённой");b.disabled=txIssuing.has(t.id)||active?.status==="pending";b.onclick=()=>resolveTx(t,b);item.append(b);}
  $("txList").append(item);}
  $("txInfo").textContent=filtered.length?"Найдено: "+filtered.length+" · Страница "+(txPage+1):"Транзакций нет";$("txPrev").disabled=txPage===0;$("txNext").disabled=(txPage+1)*30>=filtered.length;
  }catch(e){if(valid()){$("txList").replaceChildren();$("txInfo").textContent="Ошибка: "+e.message;}}
 }
-async function issueTxCompensation(t,missing,b){if(!admin||txIssuing.has(t.id))return;if(!confirm("Выдать компенсацию игроку "+t.player_id+"?\n"+txResources(missing)))return;const session=generation;txIssuing.add(t.id);b.disabled=true;try{const {error}=await db.from("player_rewards").insert({player_id:t.player_id,transaction_id:t.id,status:"pending",reason:"Компенсация за транзакцию "+t.id,...missing});if(error)throw error;if(admin&&generation===session)status("Компенсация создана. Ожидает получения.");}catch(e){if(admin&&generation===session)status("Ошибка компенсации: "+e.message);}finally{txIssuing.delete(t.id);if(admin&&generation===session)refreshTransactions();}}
+async function issueTxCompensation(t,missing,b){if(!admin||t.resolved_at||txIssuing.has(t.id))return;if(!confirm("Выдать компенсацию игроку "+t.player_id+"?\n"+txResources(missing)))return;const session=generation;txIssuing.add(t.id);b.disabled=true;try{const {error}=await db.from("player_rewards").insert({player_id:t.player_id,transaction_id:t.id,status:"pending",reason:"Компенсация за транзакцию "+t.id,...missing});if(error)throw error;if(admin&&generation===session)status("Компенсация создана. Ожидает получения.");}catch(e){if(admin&&generation===session)status("Ошибка компенсации: "+e.message);}finally{txIssuing.delete(t.id);if(admin&&generation===session){refreshTransactions();refreshTxBadge();}}}
 $("txSearch").oninput=$("txType").onchange=$("txStatus").onchange=()=>{txPage=0;refreshTransactions();};
-$("txRefresh").onclick=refreshTransactions;$("txPrev").onclick=()=>{if(txPage>0)txPage--;refreshTransactions();};$("txNext").onclick=()=>{txPage++;refreshTransactions();};
+$("txRefresh").onclick=()=>{refreshTransactions();refreshTxBadge();};$("txPrev").onclick=()=>{if(txPage>0)txPage--;refreshTransactions();};$("txNext").onclick=()=>{txPage++;refreshTransactions();};
+let txBadgeRequest=0;
+async function refreshTxBadge(){
+ if(!admin)return;
+ const session=generation,request=++txBadgeRequest,b=$("navTxUnread");
+ try{const {data,error}=await db.rpc("get_unresolved_transactions_count");if(error)throw error;if(!admin||generation!==session||request!==txBadgeRequest)return;const n=Number(data);if(!Number.isSafeInteger(n)||n<0)throw Error("Некорректный счётчик");b.textContent=String(n);b.hidden=n===0;b.title="Нерешённые ошибки: "+n;}
+ catch(e){if(admin&&generation===session&&request===txBadgeRequest){b.textContent="!";b.hidden=false;b.title="Ошибка обновления счётчика: "+e.message;}}
+}
+async function resolveTx(t,b){
+ if(!admin||txIssuing.has(t.id))return;
+ const note=prompt("Укажите причину решения ошибки:");if(note===null)return;if(!note.trim()){status("Укажите причину решения.");return;}
+ if(!confirm("Отметить ошибку решённой без дополнительной компенсации?"))return;
+ const session=generation;txIssuing.add(t.id);b.disabled=true;
+ try{const {data,error}=await db.rpc("resolve_player_transaction",{p_transaction_id:t.id,p_note:note.trim()});if(error)throw error;if(admin&&generation===session)status(data?"Ошибка отмечена решённой.":"Транзакция уже изменена или недоступна.");}
+ catch(e){if(admin&&generation===session)status("Ошибка: "+e.message);}
+ finally{txIssuing.delete(t.id);if(admin&&generation===session){refreshTransactions();refreshTxBadge();}}
+}
 checkAdmin();
 </script>
 
