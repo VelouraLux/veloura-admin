@@ -475,6 +475,8 @@ h1, h2, h3 { margin-top: 0; }
 .tx-toolbar {display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:16px}.tx-toolbar input{flex:1;min-width:180px}.tx-toolbar select{font:inherit;padding:12px;border:1px solid var(--border);border-radius:8px;background:white}.tx-item{padding:18px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}.tx-item p{margin:7px 0}.tx-item details{margin:10px 0}.tx-item pre{white-space:pre-wrap;overflow-wrap:anywhere}.tx-actions{display:flex;gap:8px;flex-wrap:wrap}.tx-failed{color:#a52d2d}.tx-completed{color:#205b49}
 .progress-panel{margin-top:20px}.progress-panel form{display:grid;gap:12px}.progress-panel label{display:grid;gap:6px}.progress-panel .tx-actions button{flex:1}.progress-panel textarea{min-height:75px}.progress-panel .muted{overflow-wrap:anywhere}
 .progress-state{font-weight:bold}.progress-state-pending{color:#946200}.progress-state-processing{color:#2563a6}.progress-state-applied{color:#205b49}.progress-state-cancelled{color:#a52d2d}.progress-cancel{background:#a52d2d}
+
+.balance-grid{display:grid;grid-template-columns:minmax(110px,1fr) repeat(3,minmax(65px,1fr));gap:8px;align-items:center}.balance-grid input{min-width:0;padding:9px}.balance-grid span{overflow-wrap:anywhere}.balance-select{padding:12px;border:1px solid var(--border);border-radius:8px;font:inherit}.balance-check{display:flex!important;align-items:center;gap:8px}.balance-check input{width:auto}.balance-warning{color:#946200}
 </style>
 </head>
 
@@ -639,6 +641,20 @@ h1, h2, h3 { margin-top: 0; }
         <h3>История изменений прогресса</h3><button id="progressRefresh" type="button">Обновить</button>
         <p id="progressHistoryStatus" class="muted"></p><div id="progressHistory"></div>
       </div>
+      <div id="balancePanel" class="card progress-panel" hidden>
+        <div class="tx-actions"><h3>Управление балансом</h3><button id="balanceClose" type="button">Закрыть</button></div>
+        <p id="balanceIdentity"></p><p id="balanceSync" class="muted"></p>
+        <form id="balanceForm">
+          <label>Тип операции<select id="balanceOperation" class="balance-select"><option value="add">Добавить</option><option value="subtract">Списать</option><option value="set">Назначить</option></select></label>
+          <div id="balanceGrid" class="balance-grid"></div>
+          <p class="muted">Пустое поле — без изменений. При назначении 0 обнуляет ресурс. Итог предварительный: фактический баланс определяется в игре.</p>
+          <label id="balanceAllowLabel" class="balance-check" hidden><input id="balanceAllow" type="checkbox">Разрешить списание приобретённых монет и бустеров</label>
+          <p id="balanceWarning" class="balance-warning"></p>
+          <label>Причина<textarea id="balanceReason" required maxlength="500"></textarea></label>
+          <button id="balanceSend" type="submit" disabled>Применить изменения</button><p id="balanceStatus" role="status"></p>
+        </form>
+        <h3>История изменений баланса</h3><button id="balanceRefresh" type="button">Обновить</button><p id="balanceHistoryStatus" class="muted"></p><div id="balanceHistory"></div>
+      </div>
     </section>
 
     <section id="page-statistics" hidden>
@@ -773,7 +789,7 @@ function showPage(page) {
     markRead();
   }
 
-  if (page === "players") { renderPlayers(); refreshProgress(); }
+  if (page === "players") { renderPlayers(); refreshProgress(); refreshBalance(); }
   if (page === "transactions") refreshTransactions();
   if (page === "statistics") refreshAnalytics();
   if (page === "rewards") { renderRewardPlayers(); refreshRewards(); }
@@ -781,6 +797,7 @@ function showPage(page) {
 
 function showLogin() {
   closeProgress();
+  closeBalance();
   clearAnalytics();
   clearRewards();
   clearTransactions();
@@ -1030,7 +1047,7 @@ function renderPlayers() {
     button.onclick = () => { showPage("support"); selectPlayer(id); };
     const history = element("button", "", "История операций");
     history.onclick = () => { $("txSearch").value=id; $("txType").value=""; $("txStatus").value=""; txPage=0; showPage("transactions"); };
-    const actions=element("div","tx-actions"); const progress=element("button","","Управление прогрессом"); progress.onclick=()=>openProgress(id); actions.append(button,history,progress); row.append(info, actions);
+    const actions=element("div","tx-actions"); const progress=element("button","","Управление прогрессом"); progress.onclick=()=>openProgress(id); const balance=element("button","","Управление балансом"); balance.onclick=()=>openBalance(id); actions.append(button,history,progress,balance); row.append(info, actions);
     container.append(row);
   });
 }
@@ -1194,7 +1211,7 @@ async function refresh() {
       if (!admin || generation !== session) return;
       profiles = nextProfiles;
       renderPlayers();
-      if (currentPage === "players") { renderProgress(); refreshProgress(); }
+      if (currentPage === "players") { renderProgress(); refreshProgress(); renderBalance(); refreshBalance(); }
       if (currentPage === "rewards") renderRewardPlayers();
     } catch (error) {
       if (!admin || generation !== session) return;
@@ -1518,7 +1535,7 @@ function renderProgress(){
  $("progressHistory").querySelectorAll("button.progress-cancel").forEach(b=>b.disabled=progressBusy||!progressKnown);
  $("progressSend").disabled=progressBusy||!progressKnown||progressPending||!valid||!Number.isInteger(target)||target<1||target>2147483647||target===level||!$("progressReason").value.trim();
 }
-function openProgress(id){if(!admin||progressBusy)return;closeProgress();progressPlayer=id;$("progressPanel").hidden=false;const p=progressProfile();$("progressTarget").value=p?.level??"";renderProgress();refreshProgress();$("progressPanel").scrollIntoView({behavior:"smooth",block:"start"});}
+function openProgress(id){if(!admin||progressBusy||balanceBusy)return;closeBalance();closeProgress();progressPlayer=id;$("progressPanel").hidden=false;const p=progressProfile();$("progressTarget").value=p?.level??"";renderProgress();refreshProgress();$("progressPanel").scrollIntoView({behavior:"smooth",block:"start"});}
 async function refreshProgress(){
  if(!admin||!progressPlayer||currentPage!=="players")return;
  const id=progressPlayer,session=generation,request=++progressRequest;
@@ -1572,6 +1589,38 @@ async function cancelProgress(c){
  }catch(e){if(valid())$("progressStatus").textContent="Не удалось подтвердить отмену: "+e.message+". Проверьте историю.";}
  finally{progressBusy=false;if(valid()){progressKnown=false;renderProgress();refreshProgress();}}
 }
+
+
+let balancePlayer="", balanceRequest=0, balanceBusy=false, balanceKnown=false, balancePending=true, balanceLast=null;
+const balanceLabels={pending:"Ожидает выполнения",processing:"Выполняется",applied:"Применена",cancelled:"Отменена",failed:"Отклонена"};
+const balanceOps={add:"Добавление",subtract:"Списание",set:"Назначение"};
+const balanceErrors={insufficient_resources:"Недостаточно ресурсов",purchased_resources_protected:"Приобретённые ресурсы защищены",balance_overflow:"Превышен допустимый баланс",invalid_local_balance:"Некорректный локальный баланс",invalid_command:"Некорректная команда"};
+for(const title of ["Ресурс","Сейчас","Значение","Итог"]) $("balanceGrid").append(element("strong","",title));
+for(const [key,label] of Object.entries(rewardFields)){
+ const input=element("input");input.id="balInput_"+key;input.type="number";input.min="0";input.max="2147483647";input.step="1";input.placeholder="—";input.setAttribute("aria-label",label);input.oninput=()=>renderBalance();
+ const before=element("span"),after=element("span");before.id="balBefore_"+key;after.id="balAfter_"+key;
+ $("balanceGrid").append(element("span","",label),before,input,after);
+}
+function closeBalance(){balancePlayer="";balanceRequest++;balanceKnown=false;balancePending=true;balanceLast=null;$("balancePanel").hidden=true;$("balanceForm").reset();for(const id of ["balanceIdentity","balanceSync","balanceWarning","balanceStatus","balanceHistoryStatus","balanceHistory"])$(id).replaceChildren();}
+function balancePayload(){
+ const p=profiles.find(p=>p.player_id===balancePlayer),op=$("balanceOperation").value,resources={};let valid=!!p,changed=false;
+ for(const key of Object.keys(rewardFields)){
+ const input=$("balInput_"+key),before=p?.[key],n=input.valueAsNumber,filled=input.value!==""||input.validity.badInput;
+ let after=before; if(filled){resources[key]=n;after=op==="add"?before+n:op==="subtract"?before-n:n; if(!Number.isInteger(n)||n<0||n>2147483647||(op!=="set"&&n===0)||!Number.isInteger(before)||!Number.isInteger(after)||after<0||after>2147483647)valid=false;if(after!==before)changed=true;}
+ $("balBefore_"+key).textContent=before??"—";$("balAfter_"+key).textContent=Number.isInteger(after)?after:"—";input.disabled=balanceBusy;
+ }
+ return {p,op,resources,valid:valid&&changed&&Object.keys(resources).length>0};
+}
+function renderBalance(){if(!balancePlayer)return;const {p,op,valid}=balancePayload();$("balanceIdentity").textContent=(p?.display_name||"Игрок")+" — "+balancePlayer;$("balanceSync").textContent="Последняя синхронизация: "+(p?.last_active_at?new Date(p.last_active_at).toLocaleString("ru-RU"):"нет данных");$("balanceAllowLabel").hidden=op==="add";$("balanceWarning").textContent=op!=="add"&&$("balanceAllow").checked?"Внимание: разрешено списание приобретённых ресурсов.":"";$("balanceSend").disabled=balanceBusy||!balanceKnown||balancePending||!valid||!$("balanceReason").value.trim();for(const id of ["balanceOperation","balanceAllow","balanceReason","balanceClose"])$(id).disabled=balanceBusy;$("balanceHistory").querySelectorAll("button").forEach(b=>b.disabled=balanceBusy||!balanceKnown);}
+function openBalance(id){if(!admin||balanceBusy||progressBusy)return;closeProgress();closeBalance();balancePlayer=id;$("balancePanel").hidden=false;renderBalance();refreshBalance();$("balancePanel").scrollIntoView({behavior:"smooth",block:"start"});}
+async function refreshBalance(){if(!admin||!balancePlayer||currentPage!=="players")return;const id=balancePlayer,session=generation,request=++balanceRequest;const valid=()=>admin&&generation===session&&balancePlayer===id&&request===balanceRequest;
+ try{const [h,a]=await Promise.all([db.from("player_balance_commands").select("*").eq("player_id",id).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(100),db.from("player_balance_commands").select("id",{count:"exact",head:true}).eq("player_id",id).in("status",["pending","processing"])]);if(!valid())return;if(h.error)throw h.error;if(a.error)throw a.error;balanceKnown=true;balancePending=a.count>0;$("balanceHistory").replaceChildren();
+ for(const c of h.data){const row=element("div","tx-item");row.append(element("strong","",balanceOps[c.operation]||c.operation),element("p","progress-state progress-state-"+c.status,"Статус: "+(balanceLabels[c.status]||c.status)),element("p","","Запрошено: "+txResources(c.resources)),element("p","","Причина: "+(c.reason||"—")),element("p","muted","Создана: "+new Date(c.created_at).toLocaleString("ru-RU")));if(c.allow_purchased_deduction)row.append(element("p","balance-warning","Списание приобретённых ресурсов разрешено"));if(c.balance_before)row.append(element("p","","До: "+txResources(c.balance_before)));if(c.balance_after)row.append(element("p","","После: "+txResources(c.balance_after)));for(const [key,label] of [["processing_at","Начало"],["applied_at","Применена"],["cancelled_at","Отменена"],["failed_at","Отклонена"]])if(c[key])row.append(element("p","muted",label+": "+new Date(c[key]).toLocaleString("ru-RU")));if(c.error_code)row.append(element("p","tx-failed",balanceErrors[c.error_code]||c.error_code));const d=element("details");d.append(element("summary","","Подробности"),element("pre","",JSON.stringify(c,null,2)));row.append(d);if(c.status==="pending"){const b=element("button","progress-cancel","Отменить команду");b.type="button";b.onclick=()=>cancelBalance(c);row.append(b);}$("balanceHistory").append(row);}
+ const last=h.data.find(c=>c.id===balanceLast);if(last&&!balanceBusy)$("balanceStatus").textContent="Команда: "+(balanceLabels[last.status]||last.status);$("balanceHistoryStatus").textContent=(balancePending?"Есть активная команда. Дождитесь завершения. ":"")+(h.data.length?"Последние записи: "+h.data.length:"История пока пуста");
+ }catch(e){if(valid()){balanceKnown=false;$("balanceHistoryStatus").textContent="Ошибка: "+e.message;}}finally{if(valid())renderBalance();}}
+$("balanceClose").onclick=()=>{if(!balanceBusy)closeBalance();};$("balanceRefresh").onclick=refreshBalance;$("balanceOperation").onchange=()=>{$("balanceAllow").checked=false;renderBalance();};$("balanceAllow").onchange=$("balanceReason").oninput=renderBalance;
+$("balanceForm").onsubmit=async e=>{e.preventDefault();renderBalance();if(!admin||$("balanceSend").disabled)return;const {op,resources}=balancePayload(),id=balancePlayer,session=generation,reason=$("balanceReason").value.trim(),allow=op!=="add"&&$("balanceAllow").checked;if(!confirm(balanceOps[op]+" — "+id+"\n"+txResources(resources)+"\nПричина: "+reason+(allow?"\nРазрешено списание приобретённых ресурсов!":"")))return;balanceBusy=true;balanceRequest++;renderBalance();try{const {data,error}=await db.rpc("create_balance_command",{p_player_id:id,p_operation:op,p_resources:resources,p_reason:reason,p_allow_purchased_deduction:allow});if(error)throw error;if(!data)throw Error("Нет подтверждения сервера");if(admin&&generation===session&&balancePlayer===id){balanceLast=data;balancePending=true;$("balanceForm").reset();$("balanceStatus").textContent="Команда создана. Ожидает применения.";}}catch(e){if(admin&&generation===session&&balancePlayer===id)$("balanceStatus").textContent="Создание не подтверждено: "+e.message+". Проверьте историю перед повтором.";}finally{balanceBusy=false;if(admin&&generation===session&&balancePlayer===id){balanceKnown=false;renderBalance();refreshBalance();}}};
+async function cancelBalance(c){if(!admin||balanceBusy||!balanceKnown||currentPage!=="players"||c.player_id!==balancePlayer||c.status!=="pending")return;if(!confirm("Отменить команду "+c.id+"?"))return;const id=balancePlayer,session=generation;balanceBusy=true;balanceLast=null;balanceRequest++;renderBalance();try{const {data,error}=await db.rpc("cancel_balance_command",{p_command_id:c.id});if(error)throw error;if(admin&&generation===session&&balancePlayer===id)$("balanceStatus").textContent=data===true?"Команда отменена.":"Отмена недоступна: статус команды изменился.";}catch(e){if(admin&&generation===session&&balancePlayer===id)$("balanceStatus").textContent="Отмена не подтверждена: "+e.message;}finally{balanceBusy=false;if(admin&&generation===session&&balancePlayer===id){balanceKnown=false;renderBalance();refreshBalance();}}}
 
 checkAdmin();
 </script>
