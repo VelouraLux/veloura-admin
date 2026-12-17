@@ -1,5 +1,4 @@
-
-<!DOCTYPE html>
+!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
@@ -456,6 +455,18 @@ h1, h2, h3 { margin-top: 0; }
   .topbar { flex-wrap: wrap; }
   .player-row { flex-wrap: wrap; }
 }
+
+.analytics-toolbar, .analytics-block { margin-bottom: 20px; }
+.analytics-toolbar select { font: inherit; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: white; margin: 0 12px 8px 4px; }
+.analytics-scroll { overflow-x: auto; }
+.analytics-table { width: 100%; border-collapse: collapse; font-size: 14px; white-space: nowrap; }
+.analytics-table th, .analytics-table td { padding: 14px 12px; border-bottom: 1px solid var(--border); text-align: right; }
+.analytics-table th:first-child, .analytics-table td:first-child { text-align: left; }
+.analytics-table th { color: var(--muted); }
+.analytics-bar-row { display: grid; grid-template-columns: 100px 1fr 45px; gap: 12px; align-items: center; margin: 9px 0; font-size: 12px; }
+.analytics-bar-track { background: #edf1ed; height: 15px; border-radius: 4px; overflow: hidden; }
+.analytics-bar-fill { background: var(--green-light); height: 100%; }
+#analyticsChart { max-height: 420px; overflow-y: auto; }
 </style>
 </head>
 
@@ -607,12 +618,15 @@ h1, h2, h3 { margin-top: 0; }
     </section>
 
     <section id="page-statistics" hidden>
-      <div class="placeholder">
-        <h2>Статистика игры</h2>
-        <p class="muted">
-          Игровая аналитика пока не подключена.
-        </p>
+      <div class="card analytics-toolbar">
+        <h3>Игровая аналитика</h3>
+        <label>Период: <select id="analyticsPeriod"><option value="7">7 дней</option><option value="30" selected>30 дней</option><option value="1">24 часа</option><option value="all">Всё время</option></select></label>
+        <button id="analyticsRefresh">Обновить</button>
+        <p id="analyticsStatus" class="muted" role="status"></p>
       </div>
+      <div id="analyticsCards" class="cards"></div>
+      <div class="card analytics-block"><h3>Активность игроков</h3><p class="muted">Уникальные игроки по дням, местное время</p><div id="analyticsChart"></div></div>
+      <div class="card analytics-block"><h3>Сложность уровней</h3><p class="muted">Успешность = победы / (победы + проигрыши). Незавершённые попытки не учитываются.</p><div class="analytics-scroll"><table class="analytics-table"><thead><tr><th>Уровень</th><th>Начато</th><th>Победы</th><th>Проигрыши</th><th>Успешность</th><th>Попыток на игрока</th></tr></thead><tbody id="analyticsLevels"></tbody></table></div></div>
     </section>
 
     <section id="page-rewards" hidden>
@@ -714,9 +728,11 @@ function showPage(page) {
   }
 
   if (page === "players") renderPlayers();
+  if (page === "statistics") refreshAnalytics();
 }
 
 function showLogin() {
+  clearAnalytics();
   generation++;
   admin = false;
   clearInterval(timer);
@@ -1140,6 +1156,7 @@ async function refresh() {
     status(profileError ? "Игроки: " + profileError.message : "");
 
     if (currentPage === "support") await markRead();
+    if (currentPage === "statistics") refreshAnalytics();
 
   } catch (error) {
     if (admin && generation === session) {
@@ -1236,6 +1253,83 @@ document.addEventListener("visibilitychange", () => {
 db.auth.onAuthStateChange(event => {
   if (event === "SIGNED_OUT") showLogin();
 });
+
+
+let analyticsBusy = false;
+let analyticsPending = false;
+const analyticsDay = 86400000;
+const analyticsNumber = n => n.toLocaleString("ru-RU");
+function analyticsDateKey(ms) {
+  const d = new Date(ms);
+  return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
+}
+async function fetchAnalyticsEvents(from, to) {
+  const result = new Map();
+  for (let offset = 0; ; offset += 500) {
+    let query = db.from("game_events").select("id,player_id,event_type,level,created_at")
+      .lte("created_at", new Date(to).toISOString())
+      .order("created_at", {ascending: true}).order("id", {ascending: true});
+    if (Number.isFinite(from)) query = query.gte("created_at", new Date(from).toISOString());
+    const {data,error} = await query.range(offset,offset+499);
+    if (error) throw error;
+    data.forEach(e => result.set(e.id,e));
+    if (data.length < 500) return [...result.values()];
+  }
+}
+function clearAnalytics() {
+  ["analyticsCards","analyticsChart","analyticsLevels"].forEach(id => $(id).replaceChildren());
+  $("analyticsStatus").textContent = "";
+}
+async function refreshAnalytics() {
+  if (!admin || currentPage !== "statistics") return;
+  if (analyticsBusy) { analyticsPending = true; return; }
+  analyticsBusy = true;
+  const session = generation;
+  const period = $("analyticsPeriod").value;
+  const now = Date.now();
+  const from = period === "all" ? -Infinity : now - Number(period)*analyticsDay;
+  $("analyticsStatus").textContent = "Загрузка статистики…";
+  try {
+    const [events, players] = await Promise.all([
+      fetchAnalyticsEvents(Math.min(from, now-30*analyticsDay), now), fetchProfiles()
+    ]);
+    if (!admin || generation !== session || currentPage !== "statistics" || $("analyticsPeriod").value !== period) return;
+    const filtered = events.filter(e => Date.parse(e.created_at) >= from);
+    const active = days => new Set(events.filter(e => Date.parse(e.created_at) >= now-days*analyticsDay).map(e=>e.player_id).filter(Boolean)).size;
+    const count = type => filtered.filter(e=>e.event_type===type).length;
+    const wins=count("level_complete"), fails=count("level_fail"), starts=count("level_start");
+    const levelPlayers = new Set(filtered.filter(e=>e.event_type==="level_start" && e.level!=null && e.player_id).map(e=>JSON.stringify([e.level,e.player_id])));
+    const cards = [["Всего игроков (всё время)",players.length],["Активные за 24 часа",active(1)],["Активные за 7 дней",active(7)],["Активные за 30 дней",active(30)],["Запуски игры",count("session_start")],["Начато уровней",starts],["Победы",wins],["Проигрыши",fails],["Успешность",wins+fails ? (100*wins/(wins+fails)).toFixed(1)+"%":"—"],["Попыток на игрока и уровень",levelPlayers.size ? (filtered.filter(e=>e.event_type==="level_start" && e.level!=null && e.player_id).length/levelPlayers.size).toFixed(2):"—"]];
+    $("analyticsCards").replaceChildren(...cards.map(([label,value])=>{const c=element("div","card");c.append(element("div","stat-label",label),element("div","stat-value",typeof value==="number"?analyticsNumber(value):value));return c;}));
+    const days=new Map(), levels=new Map();
+    if (Number.isFinite(from)) {const d=new Date(from);d.setHours(0,0,0,0);while(d.getTime()<=now){days.set(analyticsDateKey(d.getTime()),new Set());d.setDate(d.getDate()+1);}}
+    filtered.forEach(e=>{
+      const day=analyticsDateKey(Date.parse(e.created_at));
+      if(!days.has(day)) days.set(day,new Set());
+      if(e.player_id) days.get(day).add(e.player_id);
+      if(e.level==null || !["level_start","level_complete","level_fail"].includes(e.event_type)) return;
+      if(!levels.has(e.level)) levels.set(e.level,{start:0,win:0,fail:0,players:new Set()});
+      const l=levels.get(e.level);
+      if(e.event_type==="level_start"){l.start++;if(e.player_id)l.players.add(e.player_id);}
+      if(e.event_type==="level_complete")l.win++;
+      if(e.event_type==="level_fail")l.fail++;
+    });
+    const daily=[...days].sort(([a],[b])=>a.localeCompare(b));
+    const max=daily.reduce((m,[,v])=>Math.max(m,v.size),1);
+    $("analyticsChart").replaceChildren(...daily.map(([day,ids])=>{const row=element("div","analytics-bar-row"),track=element("div","analytics-bar-track"),fill=element("div","analytics-bar-fill");fill.style.width=(100*ids.size/max)+"%";track.append(fill);row.append(element("span","",day),track,element("span","",ids.size));return row;}));
+    if(!daily.length) $("analyticsChart").append(element("p","muted","Нет событий за период"));
+    $("analyticsLevels").replaceChildren(...[...levels].sort(([a],[b])=>Number(a)-Number(b)).map(([level,l])=>{const tr=element("tr");[level,l.start,l.win,l.fail,l.win+l.fail?(100*l.win/(l.win+l.fail)).toFixed(1)+"%":"—",l.players.size?(l.start/l.players.size).toFixed(2):"—"].forEach(v=>tr.append(element("td","",v)));return tr;}));
+    if(!levels.size){const tr=element("tr"),td=element("td","muted","Нет событий уровней");td.colSpan=6;tr.append(td);$("analyticsLevels").append(tr);}
+    $("analyticsStatus").textContent="Обновлено: "+new Date().toLocaleTimeString()+". События за выбранный период: "+filtered.length;
+  } catch(error) {
+    if(admin && generation===session && currentPage==="statistics") {clearAnalytics();$("analyticsStatus").textContent="Ошибка статистики: "+error.message;}
+  } finally {
+    analyticsBusy=false;
+    if(analyticsPending){analyticsPending=false;refreshAnalytics();}
+  }
+}
+$("analyticsPeriod").onchange=()=>{clearAnalytics();refreshAnalytics();};
+$("analyticsRefresh").onclick=refreshAnalytics;
 
 checkAdmin();
 </script>
