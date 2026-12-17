@@ -600,7 +600,7 @@ h1, h2, h3 { margin-top: 0; }
 
     <section id="page-players" hidden>
       <div class="card">
-        <h3>Игроки, обращавшиеся в поддержку</h3>
+        <h3>Все игроки</h3>
         <input id="playerSearch" placeholder="Поиск по ID">
         <div id="allPlayers"></div>
       </div>
@@ -657,6 +657,7 @@ let selectedPlayer = "";
 let currentPage = "home";
 let rows = [];
 let dialogs = [];
+let profiles = [];
 let chatSignature = "";
 let drafts = new Map();
 
@@ -723,6 +724,7 @@ function showLogin() {
   selectedPlayer = "";
   rows = [];
   dialogs = [];
+  profiles = [];
   drafts.clear();
   chatSignature = "";
 
@@ -927,41 +929,38 @@ function renderDialogs() {
   });
 }
 
+async function fetchProfiles() {
+  const result = [];
+  for (let offset = 0; ; offset += 500) {
+    const { data, error } = await db.from("player_profiles")
+      .select("*").order("created_at", { ascending: true })
+      .range(offset, offset + 499);
+    if (error) throw error;
+    result.push(...data);
+    if (data.length < 500) return result;
+  }
+}
+
 function renderPlayers() {
   const search = $("playerSearch").value.trim().toLowerCase();
   const container = $("allPlayers");
-
   container.replaceChildren();
-
-  const filtered = dialogs.filter(dialog =>
-    dialog.id.toLowerCase().includes(search)
-  );
-
+  const filtered = profiles.filter(p => String(p.player_id || p.id).toLowerCase().includes(search));
   if (!filtered.length) {
     container.append(element("p", "muted", "Игроков нет"));
     return;
   }
-
-  filtered.forEach(dialog => {
+  container.append(element("p", "muted", "Всего игроков: " + profiles.length));
+  filtered.forEach(profile => {
+    const id = profile.player_id || profile.id;
+    const dialog = dialogs.find(d => d.id === id);
     const row = element("div", "player-row");
     const info = element("div");
-
-    info.append(
-      element("strong", "", dialog.id),
-      element(
-        "div",
-        "small-date",
-        "Сообщений: " + dialog.count
-      )
-    );
-
+    info.append(element("strong", "", id),
+      element("div", "small-date", "Сообщений: " + (dialog?.count || 0)));
+    if (profile.created_at) info.append(element("div", "small-date", "Создан: " + formatDate(profile.created_at)));
     const button = element("button", "", "Открыть чат");
-
-    button.onclick = () => {
-      showPage("support");
-      selectPlayer(dialog.id);
-    };
-
+    button.onclick = () => { showPage("support"); selectPlayer(id); };
     row.append(info, button);
     container.append(row);
   });
@@ -1119,7 +1118,17 @@ async function refresh() {
     buildDialogs();
     updateStats();
     renderDialogs();
-    renderPlayers();
+    let profileError = null;
+    try {
+      const nextProfiles = await fetchProfiles();
+      if (!admin || generation !== session) return;
+      profiles = nextProfiles;
+      renderPlayers();
+    } catch (error) {
+      if (!admin || generation !== session) return;
+      profileError = error;
+      $("allPlayers").replaceChildren(element("p", "muted", "Ошибка загрузки игроков: " + error.message));
+    }
 
     if (currentPage === "support") {
       renderMessages();
@@ -1128,7 +1137,7 @@ async function refresh() {
     $("connection").textContent =
       "Обновлено: " + new Date().toLocaleTimeString();
 
-    status("");
+    status(profileError ? "Игроки: " + profileError.message : "");
 
     if (currentPage === "support") await markRead();
 
