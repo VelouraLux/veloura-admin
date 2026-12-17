@@ -4,121 +4,641 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VELOURA Admin</title>
-
+<title>VELOURA Admin Dashboard</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
 <style>
+:root {
+  --green: #103d33;
+  --green-light: #205b49;
+  --gold: #d8bb7c;
+  --cream: #f7f5ef;
+  --white: #ffffff;
+  --text: #263b34;
+  --muted: #829089;
+  --border: #e4e8e3;
+}
+
+* { box-sizing: border-box; }
+
 body {
-  font-family: Arial, sans-serif;
-  background: #f4f5f7;
   margin: 0;
-  padding: 24px;
-  color: #222;
+  background: var(--cream);
+  color: var(--text);
+  font-family: Arial, sans-serif;
 }
-.panel {
+
+[hidden] { display: none !important; }
+
+button, input, textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: 0;
+  border-radius: 8px;
+  padding: 12px 18px;
+  background: var(--green);
+  color: white;
+}
+
+button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+input, textarea {
+  width: 100%;
+  padding: 13px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  outline: none;
   background: white;
-  padding: 24px;
-  border-radius: 12px;
-  max-width: 1000px;
-  margin: auto;
 }
-input, textarea, select, button {
-  box-sizing: border-box;
-  padding: 12px;
-  margin: 6px 0;
-  font-size: 15px;
-  border-radius: 6px;
-  border: 1px solid #ccc;
+
+input:focus, textarea:focus {
+  border-color: var(--green-light);
 }
-input, textarea, select {
+
+h1, h2, h3 { margin-top: 0; }
+
+.muted { color: var(--muted); }
+
+#login {
+  width: min(420px, 92%);
+  margin: 12vh auto;
+  background: white;
+  padding: 38px;
+  border-radius: 18px;
+  box-shadow: 0 12px 50px #103d3315;
+  text-align: center;
+}
+
+#login input { margin-bottom: 14px; }
+#login button { width: 100%; }
+
+.login-logo {
+  font-family: Georgia, serif;
+  color: var(--green);
+  font-size: 36px;
+  letter-spacing: 5px;
+  margin-bottom: 8px;
+}
+
+#dashboard {
+  min-height: 100vh;
+  display: flex;
+}
+
+.sidebar {
+  width: 240px;
+  flex-shrink: 0;
+  background: var(--green);
+  color: white;
+  padding: 30px 18px;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+}
+
+.brand {
+  text-align: center;
+  font-family: Georgia, serif;
+  font-size: 28px;
+  letter-spacing: 4px;
+  color: var(--gold);
+}
+
+.brand-subtitle {
+  text-align: center;
+  font-size: 10px;
+  letter-spacing: 3px;
+  color: #c1d1c8;
+  margin: 10px 0 42px;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nav button {
+  text-align: left;
+  background: transparent;
+  color: #dce8e1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   width: 100%;
 }
-button {
-  background: #176b57;
-  color: white;
-  cursor: pointer;
-  border: none;
+
+.nav button:hover,
+.nav button.active {
+  background: var(--green-light);
+  color: var(--gold);
 }
-button:disabled {
-  opacity: 0.5;
+
+.nav-icon {
+  width: 20px;
+  text-align: center;
+  color: var(--gold);
 }
-[hidden] {
-  display: none !important;
+
+.badge {
+  background: var(--gold);
+  color: var(--green);
+  font-size: 11px;
+  font-weight: bold;
+  padding: 4px 7px;
+  border-radius: 12px;
+  margin-left: auto;
 }
-#login {
-  max-width: 380px;
+
+.sidebar-bottom {
+  margin-top: auto;
+  border-top: 1px solid #ffffff20;
+  padding-top: 20px;
 }
-#messages {
-  height: 400px;
-  overflow-y: auto;
-  background: #f1f3f5;
-  padding: 15px;
-  border-radius: 8px;
+
+#logout {
+  width: 100%;
+  border: 1px solid #ffffff30;
+  color: var(--gold);
 }
-.message {
-  padding: 12px;
-  margin: 10px 0;
+
+.main {
+  flex: 1;
+  min-width: 0;
+  padding: 30px;
+}
+
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 28px;
+  gap: 12px;
+}
+
+.topbar h1 {
+  font-size: 25px;
+  margin: 0;
+}
+
+.connection {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.card {
   background: white;
-  border-radius: 8px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 24px;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.stat-value {
+  font-size: 35px;
+  font-weight: bold;
+  color: var(--green);
+  margin-top: 12px;
+}
+
+.chat-layout {
+  display: grid;
+  grid-template-columns: minmax(230px, 32%) minmax(0, 1fr);
+  min-height: 550px;
+  height: 72vh;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  overflow: hidden;
+}
+
+.dialogs {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  min-height: 0;
+}
+
+.dialogs-header {
+  padding: 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.dialogs-header h3 { margin-bottom: 12px; }
+
+#playerList {
+  overflow-y: auto;
+  flex: 1;
+}
+
+.dialog {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: white;
+  color: var(--text);
+  padding: 16px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+
+.dialog:hover { background: #f5f8f5; }
+
+.dialog.selected {
+  background: #e6efe9;
+  box-shadow: inset 3px 0 var(--green);
+}
+
+.dialog.unread {
+  background: #fbf6e8;
+}
+
+.dialog.selected.unread {
+  background: #e6efe9;
+}
+
+.dialog-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.preview {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #697b72;
+  font-size: 13px;
+  margin-top: 7px;
+}
+
+.small-date {
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 7px;
+}
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.chat-header {
+  padding: 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+#playerId {
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  margin-top: 6px;
+}
+
+#messages {
+  flex: 1;
+  overflow-y: auto;
+  background: #f5f7f4;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.message {
+  max-width: 82%;
+  border-radius: 12px;
+  padding: 13px 16px;
+  background: white;
+  border: 1px solid var(--border);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  align-self: flex-start;
+  line-height: 1.5;
 }
-.support {
-  background: #d9eee6;
-  margin-left: 15%;
+
+.message.support {
+  align-self: flex-end;
+  background: #dcebe1;
 }
-.player {
-  margin-right: 15%;
+
+.message strong {
+  font-size: 12px;
+  color: var(--green);
+  display: block;
+  margin-bottom: 5px;
 }
+
+.message.new-message {
+  border-color: var(--gold);
+}
+
 .date {
-  font-size: 11px;
-  color: #666;
+  font-size: 10px;
+  color: #728077;
   margin-top: 8px;
 }
-#status {
+
+.composer {
+  padding: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.composer textarea {
+  resize: vertical;
+  min-height: 75px;
+  max-height: 180px;
+}
+
+.composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.empty {
+  color: var(--muted);
   text-align: center;
-  color: #a33;
+  margin: auto;
+  padding: 20px;
+  font-size: 14px;
+}
+
+#status {
+  position: fixed;
+  bottom: 18px;
+  right: 18px;
+  max-width: min(420px, 90vw);
+  background: #fff4e7;
+  color: #8c482d;
+  padding: 14px 20px;
+  border-radius: 9px;
+  box-shadow: 0 4px 20px #0002;
+  z-index: 100;
+  overflow-wrap: anywhere;
+}
+
+#status:empty { display: none; }
+
+.player-row {
+  border-bottom: 1px solid var(--border);
+  padding: 15px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+
+.placeholder {
+  padding: 55px 25px;
+  text-align: center;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+@media(max-width: 800px) {
+  .sidebar { width: 170px; padding: 20px 10px; }
+  .brand { font-size: 20px; }
+  .main { padding: 16px; }
+  .chat-layout { grid-template-columns: 38% 62%; }
+}
+
+@media(max-width: 600px) {
+  #dashboard { flex-direction: column; }
+  .sidebar {
+    width: 100%;
+    min-height: auto;
+    height: auto;
+    position: static;
+  }
+  .brand-subtitle { margin-bottom: 18px; }
+  .nav { flex-direction: row; flex-wrap: wrap; }
+  .nav button { width: auto; font-size: 12px; }
+  .sidebar-bottom { margin-top: 14px; }
+  .chat-layout {
+    display: flex;
+    flex-direction: column;
+    height: 85vh;
+  }
+  .dialogs {
+    height: 210px;
+    flex-shrink: 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .chat { flex: 1; }
+  .topbar { flex-wrap: wrap; }
+  .player-row { flex-wrap: wrap; }
 }
 </style>
 </head>
 
 <body>
 
-<div id="login" class="panel">
-  <h1>VELOURA Admin</h1>
-  <p>Вход администратора</p>
+<div id="login">
+  <div class="login-logo">VELOURA</div>
+  <p class="muted">ADMIN DASHBOARD</p>
+  <h3>Вход администратора</h3>
 
   <form id="loginForm">
     <input id="email" type="email"
-      placeholder="Email" required>
+      placeholder="Email" autocomplete="username" required>
     <input id="password" type="password"
-      placeholder="Пароль" required>
-    <button type="submit">Войти</button>
+      placeholder="Пароль"
+      autocomplete="current-password" required>
+    <button id="loginButton" type="submit">Войти</button>
   </form>
 </div>
 
-<div id="dashboard" class="panel" hidden>
-  <h1>VELOURA Admin Dashboard</h1>
-  <button id="logout">Выйти</button>
+<div id="dashboard" hidden>
 
-  <h2>Служба поддержки</h2>
+  <aside class="sidebar">
+    <div class="brand">VELOURA</div>
+    <div class="brand-subtitle">ADMIN DASHBOARD</div>
 
-  <select id="players">
-    <option value="">Выберите игрока</option>
-  </select>
+    <nav class="nav">
+      <button data-page="home" class="active">
+        <span class="nav-icon">⌂</span> Главная
+      </button>
 
-  <button id="refresh">Обновить сообщения</button>
+      <button data-page="support">
+        <span class="nav-icon">✉</span> Поддержка
+        <span id="navUnread" class="badge" hidden>0</span>
+      </button>
 
-  <div id="messages"></div>
+      <button data-page="players">
+        <span class="nav-icon">♙</span> Игроки
+      </button>
 
-  <textarea id="reply" rows="4"
-    placeholder="Напишите ответ..."></textarea>
+      <button data-page="statistics">
+        <span class="nav-icon">▥</span> Статистика
+      </button>
 
-  <button id="send">Отправить ответ</button>
+      <button data-page="rewards">
+        <span class="nav-icon">◇</span> Награды
+      </button>
+
+      <button data-page="settings">
+        <span class="nav-icon">⚙</span> Настройки
+      </button>
+    </nav>
+
+    <div class="sidebar-bottom">
+      <button id="logout">Выйти из аккаунта</button>
+    </div>
+  </aside>
+
+  <main class="main">
+
+    <header class="topbar">
+      <h1 id="pageTitle">Главная</h1>
+      <span id="connection" class="connection">
+        Подключение...
+      </span>
+    </header>
+
+    <section id="page-home">
+      <p class="muted">Добро пожаловать в VELOURA Admin</p>
+
+      <div class="cards">
+        <div class="card">
+          <div class="stat-label">Игроки в поддержке</div>
+          <div id="statPlayers" class="stat-value">—</div>
+        </div>
+
+        <div class="card">
+          <div class="stat-label">Сообщения игроков</div>
+          <div id="statMessages" class="stat-value">—</div>
+        </div>
+
+        <div class="card">
+          <div class="stat-label">Непрочитанные</div>
+          <div id="statUnread" class="stat-value">—</div>
+        </div>
+
+        <div class="card">
+          <div class="stat-label">Ответы поддержки</div>
+          <div id="statReplies" class="stat-value">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Служба поддержки</h3>
+        <p class="muted">
+          Просматривайте обращения игроков и отвечайте
+          на сообщения непосредственно из панели управления.
+        </p>
+        <button id="openSupport">Открыть поддержку</button>
+      </div>
+    </section>
+
+    <section id="page-support" hidden>
+      <div class="chat-layout">
+
+        <div class="dialogs">
+          <div class="dialogs-header">
+            <h3>Диалоги</h3>
+            <input id="search"
+              placeholder="Поиск по ID игрока">
+          </div>
+          <div id="playerList"></div>
+        </div>
+
+        <div class="chat">
+          <div class="chat-header">
+            <strong id="chatName">Выберите игрока</strong>
+            <div id="playerId"></div>
+          </div>
+
+          <div id="messages">
+            <div class="empty">
+              Выберите диалог для просмотра сообщений
+            </div>
+          </div>
+
+          <div class="composer">
+            <textarea id="reply"
+              placeholder="Напишите ответ..."
+              disabled></textarea>
+
+            <div class="composer-actions">
+              <button id="send" disabled>
+                Отправить ответ
+              </button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <section id="page-players" hidden>
+      <div class="card">
+        <h3>Игроки, обращавшиеся в поддержку</h3>
+        <input id="playerSearch" placeholder="Поиск по ID">
+        <div id="allPlayers"></div>
+      </div>
+    </section>
+
+    <section id="page-statistics" hidden>
+      <div class="placeholder">
+        <h2>Статистика игры</h2>
+        <p class="muted">
+          Игровая аналитика пока не подключена.
+        </p>
+      </div>
+    </section>
+
+    <section id="page-rewards" hidden>
+      <div class="placeholder">
+        <h2>Управление наградами</h2>
+        <p class="muted">
+          Система выдачи наград пока не подключена.
+        </p>
+      </div>
+    </section>
+
+    <section id="page-settings" hidden>
+      <div class="card">
+        <h3>Аккаунт администратора</h3>
+        <p id="adminEmail"></p>
+        <p class="muted">
+          Автоматическое обновление: каждые 15 секунд.
+        </p>
+        <button id="refresh">Обновить данные</button>
+      </div>
+    </section>
+
+  </main>
 </div>
 
-<p id="status"></p>
+<div id="status" role="status"></div>
 
 <script>
 const db = window.supabase.createClient(
@@ -127,24 +647,103 @@ const db = window.supabase.createClient(
 );
 
 const $ = id => document.getElementById(id);
+
+let admin = false;
 let timer = null;
 let loading = false;
-let admin = false;
+let sending = false;
+let generation = 0;
+let selectedPlayer = "";
+let currentPage = "home";
+let rows = [];
+let dialogs = [];
+let chatSignature = "";
+let drafts = new Map();
+
+const pages = {
+  home: "Главная",
+  support: "Служба поддержки",
+  players: "Игроки",
+  statistics: "Статистика",
+  rewards: "Награды",
+  settings: "Настройки"
+};
 
 function status(message) {
   $("status").textContent = message || "";
 }
 
+function element(tag, className, content) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (content !== undefined) node.textContent = content;
+  return node;
+}
+
+function formatDate(value) {
+  return new Date(value).toLocaleString("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
+
+function showPage(page) {
+  if (!admin || !pages[page]) return;
+
+  currentPage = page;
+
+  Object.keys(pages).forEach(name => {
+    $("page-" + name).hidden = name !== page;
+  });
+
+  document.querySelectorAll("[data-page]").forEach(button => {
+    button.classList.toggle(
+      "active", button.dataset.page === page
+    );
+  });
+
+  $("pageTitle").textContent = pages[page];
+
+  if (page === "support") {
+    renderDialogs();
+    renderMessages(true);
+    markRead();
+  }
+
+  if (page === "players") renderPlayers();
+}
+
 function showLogin() {
+  generation++;
   admin = false;
   clearInterval(timer);
+
+  selectedPlayer = "";
+  rows = [];
+  dialogs = [];
+  drafts.clear();
+  chatSignature = "";
+
   $("dashboard").hidden = true;
   $("login").hidden = false;
   $("messages").replaceChildren();
-  $("players").replaceChildren(
-    new Option("Выберите игрока", "")
-  );
+  $("playerList").replaceChildren();
+  $("allPlayers").replaceChildren();
   $("reply").value = "";
+  $("adminEmail").textContent = "";
+  $("password").value = "";
+  $("search").value = "";
+  $("playerSearch").value = "";
+  $("reply").disabled = true;
+  $("send").disabled = true;
+  $("navUnread").hidden = true;
+  $("chatName").textContent = "Выберите игрока";
+  $("playerId").textContent = "";
+
+  ["statPlayers", "statMessages", "statUnread", "statReplies"]
+    .forEach(id => $(id).textContent = "—");
 }
 
 async function checkAdmin() {
@@ -163,167 +762,471 @@ async function checkAdmin() {
   }
 
   admin = true;
+  generation++;
   $("login").hidden = true;
   $("dashboard").hidden = false;
+  $("adminEmail").textContent = data.user.email || "";
   status("");
 
+  showPage("home");
   clearInterval(timer);
-  await refresh();
 
-  timer = setInterval(refresh, 15000);
+  await refresh();
+  if (admin) timer = setInterval(refresh, 15000);
 }
 
 $("loginForm").onsubmit = async event => {
   event.preventDefault();
+
+  $("loginButton").disabled = true;
   status("Выполняется вход...");
 
-  const { error } = await db.auth.signInWithPassword({
-    email: $("email").value.trim(),
-    password: $("password").value
+  try {
+    const { error } = await db.auth.signInWithPassword({
+      email: $("email").value.trim(),
+      password: $("password").value
+    });
+
+    if (error) throw error;
+
+    await checkAdmin();
+
+  } catch (error) {
+    status(error.message);
+  } finally {
+    $("password").value = "";
+    $("loginButton").disabled = false;
+  }
+};
+
+async function fetchMessages() {
+  const result = [];
+  const size = 500;
+
+  for (let offset = 0; ; offset += size) {
+    const { data, error } = await db
+      .from("support_messages")
+      .select("id,player_id,sender,message,created_at,is_read")
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(offset, offset + size - 1);
+
+    if (error) throw error;
+
+    result.push(...data);
+
+    if (data.length < size) break;
+  }
+
+  return result;
+}
+
+function buildDialogs() {
+  const map = new Map();
+
+  rows.forEach(message => {
+    if (!map.has(message.player_id)) {
+      map.set(message.player_id, {
+        id: message.player_id,
+        latest: message,
+        unread: 0,
+        count: 0
+      });
+    }
+
+    const dialog = map.get(message.player_id);
+    dialog.count++;
+
+    if (
+      message.sender === "player" &&
+      message.is_read === false
+    ) {
+      dialog.unread++;
+    }
   });
 
-  $("password").value = "";
+  dialogs = [...map.values()];
+}
 
-  if (error) {
-    status(error.message);
+function updateStats() {
+  const unread = rows.filter(message =>
+    message.sender === "player" &&
+    message.is_read === false
+  ).length;
+
+  $("statPlayers").textContent = dialogs.length;
+
+  $("statMessages").textContent = rows.filter(
+    message => message.sender === "player"
+  ).length;
+
+  $("statReplies").textContent = rows.filter(
+    message => message.sender === "support"
+  ).length;
+
+  $("statUnread").textContent = unread;
+  $("navUnread").textContent = unread;
+  $("navUnread").hidden = unread === 0;
+}
+
+function renderDialogs() {
+  const search = $("search").value.trim().toLowerCase();
+  const list = $("playerList");
+
+  list.replaceChildren();
+
+  const filtered = dialogs.filter(dialog =>
+    dialog.id.toLowerCase().includes(search)
+  );
+
+  if (!filtered.length) {
+    list.append(element("div", "empty", "Диалогов нет"));
     return;
   }
 
-  await checkAdmin();
-};
+  filtered.forEach(dialog => {
+    const button = element("button", "dialog");
+
+    if (dialog.id === selectedPlayer) {
+      button.classList.add("selected");
+    }
+
+    if (dialog.unread) {
+      button.classList.add("unread");
+    }
+
+    const title = element("div", "dialog-title");
+
+    title.append(element(
+      "strong", "", "Игрок " + dialog.id.slice(0, 8)
+    ));
+
+    if (dialog.unread) {
+      title.append(element("span", "badge", dialog.unread));
+    }
+
+    const preview = element(
+      "div",
+      "preview",
+      (dialog.latest.sender === "support" ? "Вы: " : "") +
+      dialog.latest.message
+    );
+
+    button.append(
+      title,
+      preview,
+      element(
+        "div",
+        "small-date",
+        formatDate(dialog.latest.created_at)
+      )
+    );
+
+    button.onclick = () => selectPlayer(dialog.id);
+    list.append(button);
+  });
+}
+
+function renderPlayers() {
+  const search = $("playerSearch").value.trim().toLowerCase();
+  const container = $("allPlayers");
+
+  container.replaceChildren();
+
+  const filtered = dialogs.filter(dialog =>
+    dialog.id.toLowerCase().includes(search)
+  );
+
+  if (!filtered.length) {
+    container.append(element("p", "muted", "Игроков нет"));
+    return;
+  }
+
+  filtered.forEach(dialog => {
+    const row = element("div", "player-row");
+    const info = element("div");
+
+    info.append(
+      element("strong", "", dialog.id),
+      element(
+        "div",
+        "small-date",
+        "Сообщений: " + dialog.count
+      )
+    );
+
+    const button = element("button", "", "Открыть чат");
+
+    button.onclick = () => {
+      showPage("support");
+      selectPlayer(dialog.id);
+    };
+
+    row.append(info, button);
+    container.append(row);
+  });
+}
+
+function selectPlayer(id) {
+  if (!admin) return;
+
+  if (selectedPlayer) {
+    drafts.set(selectedPlayer, $("reply").value);
+  }
+
+  selectedPlayer = id;
+  $("chatName").textContent = "Игрок " + id.slice(0, 8);
+  $("playerId").textContent = id;
+  $("reply").value = drafts.get(id) || "";
+  $("reply").disabled = false;
+  $("send").disabled = sending;
+
+  renderDialogs();
+  renderMessages(true);
+  markRead();
+}
+
+function renderMessages(force = false) {
+  const container = $("messages");
+
+  if (!selectedPlayer) {
+    container.replaceChildren(element(
+      "div",
+      "empty",
+      "Выберите диалог для просмотра сообщений"
+    ));
+    return;
+  }
+
+  const messages = rows.filter(
+    message => message.player_id === selectedPlayer
+  ).reverse();
+
+  const signature = selectedPlayer + JSON.stringify(
+    messages.map(message => [
+      message.id,
+      message.is_read,
+      message.message
+    ])
+  );
+
+  if (!force && signature === chatSignature) return;
+
+  const nearBottom =
+    container.scrollHeight -
+    container.scrollTop -
+    container.clientHeight < 100;
+
+  chatSignature = signature;
+  container.replaceChildren();
+
+  messages.forEach(message => {
+    const isSupport = message.sender === "support";
+
+    const item = element(
+      "div",
+      "message " + (isSupport ? "support" : "player")
+    );
+
+    if (!isSupport && message.is_read === false) {
+      item.classList.add("new-message");
+    }
+
+    item.append(
+      element(
+        "strong",
+        "",
+        isSupport ? "VELOURA Support" : "Игрок"
+      ),
+      element("div", "", message.message),
+      element("div", "date", formatDate(message.created_at))
+    );
+
+    container.append(item);
+  });
+
+  if (!messages.length) {
+    container.append(element("div", "empty", "Сообщений нет"));
+  }
+
+  if (force || nearBottom) {
+    container.scrollTop = container.scrollHeight;
+  }
+}
+
+async function markRead() {
+  if (
+    !admin ||
+    !selectedPlayer ||
+    currentPage !== "support" ||
+    document.hidden
+  ) return;
+
+  const session = generation;
+
+  const ids = rows.filter(message =>
+    message.player_id === selectedPlayer &&
+    message.sender === "player" &&
+    message.is_read === false
+  ).map(message => message.id);
+
+  if (!ids.length) return;
+
+  try {
+    const updated = new Set();
+
+    for (let i = 0; i < ids.length; i += 100) {
+      const { data, error } = await db
+        .from("support_messages")
+        .update({ is_read: true })
+        .in("id", ids.slice(i, i + 100))
+        .eq("sender", "player")
+        .select("id");
+
+      if (error) throw error;
+      if (!admin || generation !== session) return;
+
+      data.forEach(message => updated.add(message.id));
+    }
+
+    rows.forEach(message => {
+      if (updated.has(message.id)) message.is_read = true;
+    });
+
+    buildDialogs();
+    updateStats();
+    renderDialogs();
+    renderMessages();
+
+  } catch (error) {
+    status("Статус прочтения: " + error.message);
+  }
+}
 
 async function refresh() {
   if (!admin || loading) return;
+
   loading = true;
+  const session = generation;
 
   try {
-    const { data, error } = await db
-      .from("support_messages")
-      .select("player_id")
-      .order("created_at", { ascending: false });
+    const data = await fetchMessages();
 
-    if (error) throw error;
-    if (!admin) return;
+    if (!admin || generation !== session) return;
 
-    const selected = $("players").value;
-    const ids = [...new Set(data.map(m => m.player_id))];
+    rows = data;
 
-    $("players").replaceChildren(
-      new Option("Выберите игрока", "")
-    );
+    buildDialogs();
+    updateStats();
+    renderDialogs();
+    renderPlayers();
 
-    ids.forEach(id => {
-      $("players").add(new Option(id, id));
-    });
-
-    if (ids.includes(selected)) {
-      $("players").value = selected;
+    if (currentPage === "support") {
+      renderMessages();
     }
 
-    await loadMessages();
+    $("connection").textContent =
+      "Обновлено: " + new Date().toLocaleTimeString();
+
     status("");
+
+    if (currentPage === "support") await markRead();
+
   } catch (error) {
-    status(error.message);
+    if (admin && generation === session) {
+      $("connection").textContent = "Ошибка подключения";
+      status(error.message);
+    }
   } finally {
     loading = false;
   }
 }
 
-async function loadMessages() {
-  if (!admin) return;
-
-  const playerId = $("players").value;
-
-  if (!playerId) {
-    $("messages").replaceChildren();
-    return;
-  }
-
-  const { data, error } = await db
-    .from("support_messages")
-    .select("*")
-    .eq("player_id", playerId)
-    .order("created_at", { ascending: false })
-    .limit(200);
-
-  if (error) {
-    status(error.message);
-    return;
-  }
-
-  if (!admin || $("players").value !== playerId) return;
-
-  const container = $("messages");
-  container.replaceChildren();
-
-  data.reverse().forEach(message => {
-    const item = document.createElement("div");
-    item.className = "message " +
-      (message.sender === "support" ? "support" : "player");
-
-    const name = document.createElement("strong");
-    name.textContent = message.sender === "support"
-      ? "VELOURA Support"
-      : "Игрок";
-
-    const content = document.createElement("div");
-    content.textContent = message.message;
-
-    const date = document.createElement("div");
-    date.className = "date";
-    date.textContent = new Date(message.created_at)
-      .toLocaleString();
-
-    item.append(name, content, date);
-    container.appendChild(item);
-  });
-
-  container.scrollTop = container.scrollHeight;
-}
-
-$("players").onchange = loadMessages;
-$("refresh").onclick = refresh;
-
 $("send").onclick = async () => {
-  if (!admin) return;
+  if (!admin || !selectedPlayer || sending) return;
 
-  const playerId = $("players").value;
+  const playerId = selectedPlayer;
   const message = $("reply").value.trim();
+  const session = generation;
 
-  if (!playerId || !message) {
-    status("Выберите игрока и напишите сообщение.");
+  if (!message) {
+    status("Напишите сообщение.");
     return;
   }
 
+  sending = true;
   $("send").disabled = true;
 
   try {
-    const { error } = await db
+    const { data, error } = await db
       .from("support_messages")
       .insert({
         player_id: playerId,
         sender: "support",
         message: message,
         is_read: false
-      });
+      })
+      .select()
+      .single();
 
     if (error) throw error;
+    if (!admin || generation !== session) return;
 
-    $("reply").value = "";
+    drafts.delete(playerId);
+
+    if (selectedPlayer === playerId) {
+      $("reply").value = "";
+    }
+
+    rows = [
+      data,
+      ...rows.filter(row => row.id !== data.id)
+    ];
+
+    buildDialogs();
+    updateStats();
+    renderDialogs();
+    renderMessages(true);
+
     status("");
-    await loadMessages();
+    await refresh();
+
   } catch (error) {
     status(error.message);
   } finally {
-    $("send").disabled = false;
+    sending = false;
+    $("send").disabled = !admin || !selectedPlayer;
   }
 };
 
 $("logout").onclick = async () => {
-  await db.auth.signOut();
+  const { error } = await db.auth.signOut();
+
+  if (error) {
+    status(error.message);
+    return;
+  }
+
   showLogin();
   status("");
 };
+
+$("search").oninput = renderDialogs;
+$("playerSearch").oninput = renderPlayers;
+$("refresh").onclick = refresh;
+$("openSupport").onclick = () => showPage("support");
+
+document.querySelectorAll("[data-page]").forEach(button => {
+  button.onclick = () => showPage(button.dataset.page);
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && admin) refresh();
+});
+
+db.auth.onAuthStateChange(event => {
+  if (event === "SIGNED_OUT") showLogin();
+});
 
 checkAdmin();
 </script>
