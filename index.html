@@ -1,0 +1,332 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VELOURA Admin</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+<style>
+body {
+  font-family: Arial, sans-serif;
+  background: #f4f5f7;
+  margin: 0;
+  padding: 24px;
+  color: #222;
+}
+.panel {
+  background: white;
+  padding: 24px;
+  border-radius: 12px;
+  max-width: 1000px;
+  margin: auto;
+}
+input, textarea, select, button {
+  box-sizing: border-box;
+  padding: 12px;
+  margin: 6px 0;
+  font-size: 15px;
+  border-radius: 6px;
+  border: 1px solid #ccc;
+}
+input, textarea, select {
+  width: 100%;
+}
+button {
+  background: #176b57;
+  color: white;
+  cursor: pointer;
+  border: none;
+}
+button:disabled {
+  opacity: 0.5;
+}
+[hidden] {
+  display: none !important;
+}
+#login {
+  max-width: 380px;
+}
+#messages {
+  height: 400px;
+  overflow-y: auto;
+  background: #f1f3f5;
+  padding: 15px;
+  border-radius: 8px;
+}
+.message {
+  padding: 12px;
+  margin: 10px 0;
+  background: white;
+  border-radius: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.support {
+  background: #d9eee6;
+  margin-left: 15%;
+}
+.player {
+  margin-right: 15%;
+}
+.date {
+  font-size: 11px;
+  color: #666;
+  margin-top: 8px;
+}
+#status {
+  text-align: center;
+  color: #a33;
+}
+</style>
+</head>
+
+<body>
+
+<div id="login" class="panel">
+  <h1>VELOURA Admin</h1>
+  <p>Вход администратора</p>
+
+  <form id="loginForm">
+    <input id="email" type="email"
+      placeholder="Email" required>
+    <input id="password" type="password"
+      placeholder="Пароль" required>
+    <button type="submit">Войти</button>
+  </form>
+</div>
+
+<div id="dashboard" class="panel" hidden>
+  <h1>VELOURA Admin Dashboard</h1>
+  <button id="logout">Выйти</button>
+
+  <h2>Служба поддержки</h2>
+
+  <select id="players">
+    <option value="">Выберите игрока</option>
+  </select>
+
+  <button id="refresh">Обновить сообщения</button>
+
+  <div id="messages"></div>
+
+  <textarea id="reply" rows="4"
+    placeholder="Напишите ответ..."></textarea>
+
+  <button id="send">Отправить ответ</button>
+</div>
+
+<p id="status"></p>
+
+<script>
+const db = window.supabase.createClient(
+  "https://hyvujwfhgpwjcddpdutd.supabase.co",
+  "sb_publishable_nILbzp9Fcb1PCKe_C3i_tQ_Pr5bw10y"
+);
+
+const $ = id => document.getElementById(id);
+let timer = null;
+let loading = false;
+let admin = false;
+
+function status(message) {
+  $("status").textContent = message || "";
+}
+
+function showLogin() {
+  admin = false;
+  clearInterval(timer);
+  $("dashboard").hidden = true;
+  $("login").hidden = false;
+  $("messages").replaceChildren();
+  $("players").replaceChildren(
+    new Option("Выберите игрока", "")
+  );
+  $("reply").value = "";
+}
+
+async function checkAdmin() {
+  const { data, error } = await db.auth.getUser();
+
+  if (error || !data.user) {
+    showLogin();
+    return;
+  }
+
+  if (data.user.app_metadata?.role !== "admin") {
+    await db.auth.signOut();
+    showLogin();
+    status("Доступ запрещён.");
+    return;
+  }
+
+  admin = true;
+  $("login").hidden = true;
+  $("dashboard").hidden = false;
+  status("");
+
+  clearInterval(timer);
+  await refresh();
+
+  timer = setInterval(refresh, 15000);
+}
+
+$("loginForm").onsubmit = async event => {
+  event.preventDefault();
+  status("Выполняется вход...");
+
+  const { error } = await db.auth.signInWithPassword({
+    email: $("email").value.trim(),
+    password: $("password").value
+  });
+
+  $("password").value = "";
+
+  if (error) {
+    status(error.message);
+    return;
+  }
+
+  await checkAdmin();
+};
+
+async function refresh() {
+  if (!admin || loading) return;
+  loading = true;
+
+  try {
+    const { data, error } = await db
+      .from("support_messages")
+      .select("player_id")
+      .order("created_at", { ascending: false });
+
+    if (error) throw error;
+    if (!admin) return;
+
+    const selected = $("players").value;
+    const ids = [...new Set(data.map(m => m.player_id))];
+
+    $("players").replaceChildren(
+      new Option("Выберите игрока", "")
+    );
+
+    ids.forEach(id => {
+      $("players").add(new Option(id, id));
+    });
+
+    if (ids.includes(selected)) {
+      $("players").value = selected;
+    }
+
+    await loadMessages();
+    status("");
+  } catch (error) {
+    status(error.message);
+  } finally {
+    loading = false;
+  }
+}
+
+async function loadMessages() {
+  if (!admin) return;
+
+  const playerId = $("players").value;
+
+  if (!playerId) {
+    $("messages").replaceChildren();
+    return;
+  }
+
+  const { data, error } = await db
+    .from("support_messages")
+    .select("*")
+    .eq("player_id", playerId)
+    .order("created_at", { ascending: false })
+    .limit(200);
+
+  if (error) {
+    status(error.message);
+    return;
+  }
+
+  if (!admin || $("players").value !== playerId) return;
+
+  const container = $("messages");
+  container.replaceChildren();
+
+  data.reverse().forEach(message => {
+    const item = document.createElement("div");
+    item.className = "message " +
+      (message.sender === "support" ? "support" : "player");
+
+    const name = document.createElement("strong");
+    name.textContent = message.sender === "support"
+      ? "VELOURA Support"
+      : "Игрок";
+
+    const content = document.createElement("div");
+    content.textContent = message.message;
+
+    const date = document.createElement("div");
+    date.className = "date";
+    date.textContent = new Date(message.created_at)
+      .toLocaleString();
+
+    item.append(name, content, date);
+    container.appendChild(item);
+  });
+
+  container.scrollTop = container.scrollHeight;
+}
+
+$("players").onchange = loadMessages;
+$("refresh").onclick = refresh;
+
+$("send").onclick = async () => {
+  if (!admin) return;
+
+  const playerId = $("players").value;
+  const message = $("reply").value.trim();
+
+  if (!playerId || !message) {
+    status("Выберите игрока и напишите сообщение.");
+    return;
+  }
+
+  $("send").disabled = true;
+
+  try {
+    const { error } = await db
+      .from("support_messages")
+      .insert({
+        player_id: playerId,
+        sender: "support",
+        message: message,
+        is_read: false
+      });
+
+    if (error) throw error;
+
+    $("reply").value = "";
+    status("");
+    await loadMessages();
+  } catch (error) {
+    status(error.message);
+  } finally {
+    $("send").disabled = false;
+  }
+};
+
+$("logout").onclick = async () => {
+  await db.auth.signOut();
+  showLogin();
+  status("");
+};
+
+checkAdmin();
+</script>
+
+</body>
+</html>
