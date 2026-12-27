@@ -478,6 +478,29 @@ h1, h2, h3 { margin-top: 0; }
 
 .balance-grid{display:grid;grid-template-columns:minmax(110px,1fr) repeat(3,minmax(65px,1fr));gap:8px;align-items:center}.balance-grid input{min-width:0;padding:9px}.balance-grid span{overflow-wrap:anywhere}.balance-select{padding:12px;border:1px solid var(--border);border-radius:8px;font:inherit}.balance-check{display:flex!important;align-items:center;gap:8px}.balance-check input{width:auto}.balance-warning{color:#946200}
 .balance-detail-scroll{overflow-x:auto;margin:10px 0}.balance-detail-table{width:100%;border-collapse:collapse;font-size:13px}.balance-detail-table th,.balance-detail-table td{padding:8px 6px;border-bottom:1px solid var(--border);text-align:right}.balance-detail-table th:first-child,.balance-detail-table td:first-child{text-align:left}.balance-detail-table th{color:var(--muted)}
+/* Global level management */
+#levelForm {display:grid;gap:14px}
+#levelForm label {display:grid;gap:6px;font-size:14px;min-width:0}
+#levelForm textarea {min-height:78px;resize:vertical}
+#levelForm select {width:100%;background:white;color:var(--text)}
+.level-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.level-danger {background:#a52d2d}
+#levelStatus {margin:0;overflow-wrap:anywhere}
+#levelStatus:empty {display:none}
+.level-heading {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+.level-heading h3 {margin:0}
+.level-row {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:15px 0;border-bottom:1px solid var(--border)}
+.level-row:last-child {border-bottom:0}
+.level-row-info {flex:1;min-width:140px;overflow-wrap:anywhere}
+.level-row-info p {margin:6px 0 0}
+.level-table {width:100%;border-collapse:collapse;font-size:14px}
+.level-table th,.level-table td {padding:12px 9px;text-align:left;vertical-align:top;border-bottom:1px solid var(--border)}
+.level-table th {color:var(--muted);white-space:nowrap}
+.level-wrap {min-width:125px;max-width:320px;overflow-wrap:anywhere;white-space:pre-wrap}
+.level-admin-id {font-size:12px;color:var(--muted)}
+.level-off {color:#a52d2d;font-weight:bold}
+.level-on {color:var(--green-light);font-weight:bold}
+#levelsLoadStatus {overflow-wrap:anywhere}
 </style>
 </head>
 
@@ -516,6 +539,10 @@ h1, h2, h3 { margin-top: 0; }
 
       <button data-page="players">
         <span class="nav-icon">♙</span> Игроки
+      </button>
+
+      <button data-page="levels">
+        <span class="nav-icon">▦</span> Уровни
       </button>
 
       <button data-page="statistics">
@@ -658,6 +685,40 @@ h1, h2, h3 { margin-top: 0; }
       </div>
     </section>
 
+    <section id="page-levels" hidden>
+      <div class="card analytics-block">
+        <h3>Глобальная доступность уровней</h3>
+        <p class="muted">Отключённые уровни пропускаются всеми игроками после синхронизации без награды и дополнительной потери жизни. Игроки без интернета получат изменения при следующем подключении. Повторное включение не возвращает игроков назад.</p>
+        <form id="levelForm">
+          <div class="level-fields">
+            <label>Номер уровня<input id="levelNumber" type="number" min="1" max="2147483646" step="1" required placeholder="Например, 14"></label>
+            <label>Действие<select id="levelAction" class="balance-select"><option value="disable">Отключить</option><option value="enable">Включить</option></select></label>
+          </div>
+          <label>Причина изменения<textarea id="levelReason" required maxlength="500" placeholder="Например, обнаружен непроходимый уровень"></textarea></label>
+          <button id="levelSubmit" class="level-danger" type="submit" disabled>Отключить для всех игроков</button>
+          <p id="levelStatus" role="status"></p>
+        </form>
+      </div>
+      <div class="card analytics-block">
+        <div class="level-heading">
+          <h3>Отключённые уровни: <span id="levelsDisabledCount">—</span></h3>
+          <button id="levelsRefresh" type="button">Обновить</button>
+        </div>
+        <p id="levelsLoadStatus" class="muted" role="status"></p>
+        <div id="levelsDisabledList"></div>
+      </div>
+      <div class="card">
+        <h3>История изменений</h3>
+        <p class="muted">Последние 100 изменений, время устройства.</p>
+        <div class="analytics-scroll">
+          <table class="level-table">
+            <thead><tr><th>Уровень</th><th>Действие</th><th>Причина</th><th>Дата и время</th><th>ID администратора</th></tr></thead>
+            <tbody id="levelsHistory"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <section id="page-statistics" hidden>
       <div class="card analytics-toolbar">
         <h3>Игровая аналитика</h3>
@@ -741,6 +802,7 @@ const pages = {
   home: "Главная",
   support: "Служба поддержки",
   players: "Игроки",
+  levels: "Уровни",
   statistics: "Статистика",
   rewards: "Награды",
   transactions: "Транзакции",
@@ -792,6 +854,7 @@ function showPage(page) {
 
   if (page === "players") { renderPlayers(); refreshProgress(); refreshBalance(); }
   if (page === "transactions") refreshTransactions();
+  if (page === "levels") refreshLevels();
   if (page === "statistics") refreshAnalytics();
   if (page === "rewards") { renderRewardPlayers(); refreshRewards(); }
 }
@@ -804,6 +867,7 @@ function showLogin() {
   clearTransactions();
   generation++;
   admin = false;
+  clearLevels();
   clearInterval(timer);
 
   selectedPlayer = "";
@@ -1190,6 +1254,7 @@ async function markRead() {
 }
 
 async function refresh() {
+  if (admin && currentPage === "levels") refreshLevels();
   if (!admin || loading) return;
 
   loading = true;
@@ -1637,6 +1702,171 @@ async function refreshBalance(){if(!admin||!balancePlayer||currentPage!=="player
 $("balanceClose").onclick=()=>{if(!balanceBusy)closeBalance();};$("balanceRefresh").onclick=refreshBalance;$("balanceOperation").onchange=()=>{$("balanceAllow").checked=false;renderBalance();};$("balanceAllow").onchange=$("balanceReason").oninput=renderBalance;
 $("balanceForm").onsubmit=async e=>{e.preventDefault();renderBalance();if(!admin||$("balanceSend").disabled)return;const {op,resources}=balancePayload(),id=balancePlayer,session=generation,reason=$("balanceReason").value.trim(),allow=op!=="add"&&$("balanceAllow").checked;if(!confirm(balanceOps[op]+" — "+id+"\n"+txResources(resources)+"\nПричина: "+reason+(allow?"\nРазрешено списание приобретённых ресурсов!":"")))return;balanceBusy=true;balanceRequest++;renderBalance();try{const {data,error}=await db.rpc("create_balance_command",{p_player_id:id,p_operation:op,p_resources:resources,p_reason:reason,p_allow_purchased_deduction:allow});if(error)throw error;if(!data)throw Error("Нет подтверждения сервера");if(admin&&generation===session&&balancePlayer===id){balanceLast=data;balancePending=true;$("balanceForm").reset();$("balanceStatus").textContent="Команда создана. Ожидает применения.";}}catch(e){if(admin&&generation===session&&balancePlayer===id)$("balanceStatus").textContent="Создание не подтверждено: "+e.message+". Проверьте историю перед повтором.";}finally{balanceBusy=false;if(admin&&generation===session&&balancePlayer===id){balanceKnown=false;renderBalance();refreshBalance();}}};
 async function cancelBalance(c){if(!admin||balanceBusy||!balanceKnown||currentPage!=="players"||c.player_id!==balancePlayer||c.status!=="pending")return;if(!confirm("Отменить команду "+c.id+"?"))return;const id=balancePlayer,session=generation;balanceBusy=true;balanceLast=null;balanceRequest++;renderBalance();try{const {data,error}=await db.rpc("cancel_balance_command",{p_command_id:c.id});if(error)throw error;if(admin&&generation===session&&balancePlayer===id)$("balanceStatus").textContent=data===true?"Команда отменена.":"Отмена недоступна: статус команды изменился.";}catch(e){if(admin&&generation===session&&balancePlayer===id)$("balanceStatus").textContent="Отмена не подтверждена: "+e.message;}finally{balanceBusy=false;if(admin&&generation===session&&balancePlayer===id){balanceKnown=false;renderBalance();refreshBalance();}}}
+
+// Global level availability: only the server-authorized admin RPCs are used.
+let levelsEpoch = 0;
+let levelsReading = false;
+let levelsWriting = false;
+let levelsKnown = false;
+let levelsRows = [];
+
+function levelsValidNumber(n) {
+  return Number.isInteger(n) && n >= 1 && n < 2147483647;
+}
+function levelsDate(value) {
+  const date = new Date(value);
+  return value && !Number.isNaN(date.getTime()) ? date.toLocaleString("ru-RU") : "—";
+}
+function levelsControls() {
+  const disabled = $("levelAction").value === "disable";
+  const n = Number($("levelNumber").value);
+  const reason = $("levelReason").value.trim();
+  $("levelSubmit").textContent = disabled ? "Отключить для всех игроков" : "Включить для всех игроков";
+  $("levelSubmit").classList.toggle("level-danger", disabled);
+  $("levelSubmit").disabled = !admin || !levelsKnown || levelsWriting ||
+    !levelsValidNumber(n) || !reason || reason.length > 500;
+  for (const id of ["levelNumber", "levelAction", "levelReason"]) $(id).disabled = levelsWriting;
+  $("levelsRefresh").disabled = levelsReading || levelsWriting;
+  $("levelsDisabledList").querySelectorAll("button").forEach(b => {
+    b.disabled = !levelsKnown || levelsWriting;
+  });
+}
+function clearLevels() {
+  levelsEpoch++;
+  levelsReading = levelsWriting = levelsKnown = false;
+  levelsRows = [];
+  $("levelForm").reset();
+  $("levelStatus").textContent = "";
+  $("levelsLoadStatus").textContent = "";
+  $("levelsDisabledCount").textContent = "—";
+  $("levelsDisabledList").replaceChildren();
+  $("levelsHistory").replaceChildren();
+  levelsControls();
+}
+function renderLevels(catalog, history) {
+  levelsRows = catalog.filter(r => r.disabled === true).sort((a,b) => a.level - b.level);
+  $("levelsDisabledCount").textContent = String(levelsRows.length);
+  const list = $("levelsDisabledList");
+  list.replaceChildren();
+  if (!levelsRows.length) list.append(element("p", "muted", "Нет отключённых уровней."));
+  for (const row of levelsRows) {
+    const item = element("div", "level-row");
+    const info = element("div", "level-row-info");
+    info.append(element("strong", "", "Уровень " + row.level),
+      element("p", "", "Причина: " + (row.reason || "—")),
+      element("p", "muted", "Отключён: " + levelsDate(row.changed_at)));
+    const b = element("button", "", "Включить");
+    b.type = "button";
+    b.onclick = () => {
+      if (!admin || !levelsKnown || levelsWriting || currentPage !== "levels") return;
+      $("levelAction").value = "enable";
+      $("levelNumber").value = String(row.level);
+      $("levelReason").value = "";
+      $("levelStatus").textContent = "";
+      levelsControls();
+      $("levelForm").scrollIntoView({behavior:"smooth", block:"center"});
+      $("levelReason").focus();
+    };
+    item.append(info,b);
+    list.append(item);
+  }
+  const body = $("levelsHistory");
+  body.replaceChildren();
+  if (!history.length) {
+    const tr = element("tr"), td = element("td", "muted", "История пока пуста.");
+    td.colSpan = 5;
+    tr.append(td);
+    body.append(tr);
+  }
+  for (const row of history) {
+    const tr = element("tr");
+    tr.append(element("td", "", String(row.level)),
+      element("td", row.disabled ? "level-off" : "level-on", row.disabled ? "Отключён" : "Включён"),
+      element("td", "level-wrap", row.reason || "—"),
+      element("td", "", levelsDate(row.changed_at)),
+      element("td", "level-wrap level-admin-id", row.changed_by || "—"));
+    body.append(tr);
+  }
+}
+async function refreshLevels() {
+  if (!admin || currentPage !== "levels" || levelsReading || levelsWriting) return;
+  const session = generation, request = ++levelsEpoch;
+  const valid = () => admin && generation === session && levelsEpoch === request;
+  levelsReading = true;
+  levelsControls();
+  if (!levelsKnown) $("levelsLoadStatus").textContent = "Загрузка данных...";
+  try {
+    const {data,error} = await db.rpc("admin_list_level_availability_v1");
+    if (!valid()) return;
+    if (error) throw error;
+    const catalog = data?.levels, history = data?.history;
+    const validRow = r => !!r && levelsValidNumber(r.level) && typeof r.disabled === "boolean";
+    if (!Array.isArray(catalog) || !Array.isArray(history) ||
+        !catalog.every(validRow) || !history.every(validRow)) {
+      throw new Error("Неожиданный формат ответа сервера");
+    }
+    renderLevels(catalog,history);
+    levelsKnown = true;
+    $("levelsLoadStatus").textContent = "Обновлено: " + new Date().toLocaleTimeString("ru-RU");
+  } catch(e) {
+    if (!valid()) return;
+    levelsKnown = false;
+    $("levelsLoadStatus").textContent = "Не удалось обновить список: " + (e.message || String(e)) +
+      ". До успешной загрузки изменения недоступны; показаны последние полученные данные.";
+  } finally {
+    if (valid()) { levelsReading = false; levelsControls(); }
+  }
+}
+$("levelsRefresh").onclick = refreshLevels;
+$("levelNumber").oninput = $("levelReason").oninput = $("levelAction").onchange = levelsControls;
+$("levelForm").onsubmit = async event => {
+  event.preventDefault();
+  levelsControls();
+  if (!admin || currentPage !== "levels" || $("levelSubmit").disabled) return;
+  const level = Number($("levelNumber").value);
+  const disabled = $("levelAction").value === "disable";
+  const reason = $("levelReason").value.trim();
+  const verb = disabled ? "Отключить" : "Включить";
+  const consequence = disabled
+    ? "Игроки будут пропускать этот уровень без награды и потери жизни после обновления списка."
+    : "Уровень снова будет доступен. Игроки, уже пропустившие его, назад не вернутся.";
+  if (!confirm(verb + " уровень " + level + " для ВСЕХ игроков?\n\n" +
+      consequence + "\n\nПричина: " + reason)) return;
+
+  const session = generation, request = ++levelsEpoch;
+  const valid = () => admin && generation === session && levelsEpoch === request;
+  levelsReading = false;
+  levelsWriting = true;
+  levelsControls();
+  $("levelStatus").textContent = "Сохранение изменения...";
+  try {
+    const {data,error} = await db.rpc("admin_set_level_availability_v1", {
+      p_level:level, p_disabled:disabled, p_reason:reason
+    });
+    if (!valid()) return;
+    if (error) throw error;
+    if (data?.success !== true || !["updated","unchanged"].includes(data.status)) {
+      throw new Error("Сервер не подтвердил изменение");
+    }
+    if (data.status === "updated" && (data.level !== level || data.disabled !== disabled)) {
+      throw new Error("Ответ сервера не соответствует запросу");
+    }
+    $("levelStatus").textContent = data.status === "unchanged"
+      ? "Уровень " + level + " уже " + (disabled ? "отключён." : "включён.") + " Изменений нет."
+      : "Уровень " + level + (disabled ? " отключён для всех игроков." : " снова доступен.");
+    $("levelForm").reset();
+  } catch(e) {
+    if (valid()) $("levelStatus").textContent = "Изменение не подтверждено: " +
+      (e.message || String(e)) + ". Проверьте список и историю перед повтором.";
+  } finally {
+    if (valid()) {
+      levelsWriting = false;
+      levelsKnown = false;
+      levelsControls();
+      if (currentPage === "levels") await refreshLevels();
+    }
+  }
+};
 
 checkAdmin();
 </script>
