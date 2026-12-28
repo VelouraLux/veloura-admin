@@ -352,6 +352,12 @@ h1, h2, h3 { margin-top: 0; }
   margin-bottom: 5px;
 }
 
+.translation-original { margin-top: 8px; padding-top: 8px; border-top: 1px solid #b8c8bf; font-size: 12px; color: #52655d; }
+.translation-label { display: block; font-size: 11px; font-weight: bold; margin-bottom: 4px; }
+.translate-old { margin-top: 8px; padding: 5px 8px; font-size: 11px; background: var(--green-light); }
+.reply-language-label { font-size: 11px; color: var(--muted); }
+#replyLanguage { font-size: 12px; padding: 7px 9px; }
+
 .message.new-message {
   border-color: var(--gold);
 }
@@ -634,8 +640,10 @@ h1, h2, h3 { margin-top: 0; }
 
           <div class="composer">
             <textarea id="reply"
-              placeholder="Напишите ответ..."
-              disabled></textarea>
+              placeholder="Напишите ответ на русском..."
+              maxlength="10000" disabled></textarea>
+            <label class="reply-language-label" for="replyLanguage">Язык ответа: автоматически, либо укажите код при необходимости</label>
+            <input id="replyLanguage" maxlength="20" placeholder="Авто (например, es, en, uk)" disabled>
 
             <div class="composer-actions">
               <button id="send" disabled>
@@ -778,10 +786,9 @@ h1, h2, h3 { margin-top: 0; }
 <div id="status" role="status"></div>
 
 <script>
-const db = window.supabase.createClient(
-  "https://hyvujwfhgpwjcddpdutd.supabase.co",
-  "sb_publishable_nILbzp9Fcb1PCKe_C3i_tQ_Pr5bw10y"
-);
+const SUPABASE_URL = "https://hyvujwfhgpwjcddpdutd.supabase.co";
+const SUPABASE_PUBLIC_KEY = "sb_publishable_nILbzp9Fcb1PCKe_C3i_tQ_Pr5bw10y";
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLIC_KEY);
 
 const $ = id => document.getElementById(id);
 
@@ -797,6 +804,49 @@ let dialogs = [];
 let profiles = [];
 let chatSignature = "";
 let drafts = new Map();
+let replyAttempts = new Map();
+let languageOverrides = new Map();
+
+function translationOf(message) {
+  const value = message?.support_message_translations;
+  return Array.isArray(value) ? value[0] : value;
+}
+
+async function supportRequest(payload) {
+  const { data, error } = await db.auth.getSession();
+  const token = data?.session?.access_token;
+  if (error || !token) throw new Error("Войдите в админку заново.");
+  const res = await fetch(SUPABASE_URL + "/functions/v1/support-admin-reply", {
+    method: "POST",
+    headers: {
+      "Authorization": "Bearer " + token,
+      "apikey": SUPABASE_PUBLIC_KEY,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(payload)
+  });
+  const result = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(result.error || "Ошибка отправки: HTTP " + res.status);
+  return result;
+}
+
+async function translateOldMessage(id, button) {
+  if (!admin) return;
+  const session = generation;
+  button.disabled = true;
+  try {
+    const result = await supportRequest({ action: "translate", message_id: id });
+    if (!admin || generation !== session) return;
+    if (!result.translation) throw new Error("Перевод не получен.");
+    const row = rows.find(m => m.id === id);
+    if (row) row.support_message_translations = result.translation;
+    renderDialogs();
+    renderMessages();
+    status("");
+  } catch (e) {
+    if (admin && generation === session) status(e.message);
+  } finally { button.disabled = false; }
+}
 
 const pages = {
   home: "Главная",
@@ -875,6 +925,10 @@ function showLogin() {
   dialogs = [];
   profiles = [];
   drafts.clear();
+  replyAttempts.clear();
+  languageOverrides.clear();
+  $("replyLanguage").value = "";
+  $("replyLanguage").disabled = true;
   chatSignature = "";
 
   $("dashboard").hidden = true;
@@ -957,7 +1011,7 @@ async function fetchMessages() {
   for (let offset = 0; ; offset += size) {
     const { data, error } = await db
       .from("support_messages")
-      .select("id,player_id,sender,message,created_at,is_read")
+      .select("id,player_id,sender,message,created_at,is_read,is_auto_reply,support_message_translations(message_id,language_code,russian_text,confidence)")
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
       .range(offset, offset + size - 1);
@@ -1060,7 +1114,7 @@ function renderDialogs() {
       "div",
       "preview",
       (dialog.latest.sender === "support" ? "Вы: " : "") +
-      dialog.latest.message
+      (translationOf(dialog.latest)?.russian_text || dialog.latest.message)
     );
 
     button.append(
@@ -1122,12 +1176,15 @@ function selectPlayer(id) {
 
   if (selectedPlayer) {
     drafts.set(selectedPlayer, $("reply").value);
+    languageOverrides.set(selectedPlayer, $("replyLanguage").value);
   }
 
   selectedPlayer = id;
   $("chatName").textContent = "Игрок " + id.slice(0, 8);
   $("playerId").textContent = id;
   $("reply").value = drafts.get(id) || "";
+  $("replyLanguage").value = languageOverrides.get(id) || "";
+  $("replyLanguage").disabled = false;
   $("reply").disabled = false;
   $("send").disabled = sending;
 
@@ -1156,7 +1213,10 @@ function renderMessages(force = false) {
     messages.map(message => [
       message.id,
       message.is_read,
-      message.message
+      message.message,
+      translationOf(message)?.russian_text,
+      translationOf(message)?.language_code,
+      translationOf(message)?.confidence
     ])
   );
 
@@ -1182,15 +1242,28 @@ function renderMessages(force = false) {
       item.classList.add("new-message");
     }
 
-    item.append(
-      element(
-        "strong",
-        "",
-        isSupport ? "VELOURA Support" : "Игрок"
-      ),
-      element("div", "", message.message),
-      element("div", "date", formatDate(message.created_at))
-    );
+    const t = translationOf(message);
+    item.append(element("strong", "", isSupport
+      ? (message.is_auto_reply ? "VELOURA Support · автоответ" : "VELOURA Support")
+      : "Игрок"));
+    if (t && t.russian_text) {
+      item.append(element("div", "", t.russian_text));
+      if (t.russian_text !== message.message) {
+        const original = element("div", "translation-original");
+        original.append(
+          element("span", "translation-label",
+            (isSupport ? "Отправлено игроку" : "Оригинал") + " · " + t.language_code),
+          element("div", "", message.message)
+        );
+        item.append(original);
+      }
+    } else {
+      item.append(element("div", "", message.message));
+      const button = element("button", "translate-old", "Перевести на русский");
+      button.onclick = () => translateOldMessage(message.id, button);
+      item.append(button);
+    }
+    item.append(element("div", "date", formatDate(message.created_at)));
 
     container.append(item);
   });
@@ -1321,27 +1394,34 @@ $("send").onclick = async () => {
     return;
   }
 
+  const language = $("replyLanguage").value.trim();
+  if (language && !/^[A-Za-z0-9-]{1,20}$/.test(language)) {
+    status("Укажите корректный код языка или оставьте поле пустым.");
+    return;
+  }
+  let attempt = replyAttempts.get(playerId);
+  if (!attempt || attempt.message !== message) {
+    attempt = { id: crypto.randomUUID(), message };
+    replyAttempts.set(playerId, attempt);
+  }
+
   sending = true;
   $("send").disabled = true;
+  status("Перевод и отправка...");
 
   try {
-    const { data, error } = await db
-      .from("support_messages")
-      .insert({
-        player_id: playerId,
-        sender: "support",
-        message: message,
-        is_read: false
-      })
-      .select()
-      .single();
-
-    if (error) throw error;
+    const result = await supportRequest({
+      action: "send", id: attempt.id, player_id: playerId,
+      message, ...(language ? { language } : {})
+    });
+    if (!result.success || !result.message) throw new Error("Отправка не подтверждена.");
+    const data = result.message;
     if (!admin || generation !== session) return;
 
-    drafts.delete(playerId);
+    replyAttempts.delete(playerId);
+    if (drafts.get(playerId) === message) drafts.delete(playerId);
 
-    if (selectedPlayer === playerId) {
+    if (selectedPlayer === playerId && $("reply").value.trim() === message) {
       $("reply").value = "";
     }
 
@@ -1359,7 +1439,7 @@ $("send").onclick = async () => {
     await refresh();
 
   } catch (error) {
-    status(error.message);
+    if (admin && generation === session) status(error.message);
   } finally {
     sending = false;
     $("send").disabled = !admin || !selectedPlayer;
