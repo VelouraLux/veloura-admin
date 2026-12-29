@@ -245,7 +245,7 @@ h1, h2, h3 { margin-top: 0; }
 
 .dialogs-header h3 { margin-bottom: 12px; }
 
-#playerList {
+#playerList, #ideaPlayerList {
   overflow-y: auto;
   flex: 1;
 }
@@ -311,14 +311,14 @@ h1, h2, h3 { margin-top: 0; }
   border-bottom: 1px solid var(--border);
 }
 
-#playerId {
+#playerId, #ideaPlayerId {
   font-size: 11px;
   color: var(--muted);
   overflow-wrap: anywhere;
   margin-top: 6px;
 }
 
-#messages {
+#messages, #ideaMessages {
   flex: 1;
   overflow-y: auto;
   background: #f5f7f4;
@@ -356,7 +356,7 @@ h1, h2, h3 { margin-top: 0; }
 .translation-label { display: block; font-size: 11px; font-weight: bold; margin-bottom: 4px; }
 .translate-old { margin-top: 8px; padding: 5px 8px; font-size: 11px; background: var(--green-light); }
 .reply-language-label { font-size: 11px; color: var(--muted); }
-#replyLanguage { font-size: 12px; padding: 7px 9px; }
+#replyLanguage, #ideaLanguage { font-size: 12px; padding: 7px 9px; }
 
 .message.new-message {
   border-color: var(--gold);
@@ -507,6 +507,9 @@ h1, h2, h3 { margin-top: 0; }
 .level-off {color:#a52d2d;font-weight:bold}
 .level-on {color:var(--green-light);font-weight:bold}
 #levelsLoadStatus {overflow-wrap:anywhere}
+#ideaStatus, #ideaLoadStatus { font-size: 12px; overflow-wrap: anywhere; margin: 6px 0; }
+#ideaStatus { color: #8c482d; }
+#ideaStatus:empty, #ideaLoadStatus:empty { display: none; }
 </style>
 </head>
 
@@ -541,6 +544,11 @@ h1, h2, h3 { margin-top: 0; }
       <button data-page="support">
         <span class="nav-icon">✉</span> Поддержка
         <span id="navUnread" class="badge" hidden>0</span>
+      </button>
+
+      <button data-page="suggestions">
+        <span class="nav-icon">◇</span> Предложения
+        <span id="navIdeaUnread" class="badge" hidden>0</span>
       </button>
 
       <button data-page="players">
@@ -647,6 +655,50 @@ h1, h2, h3 { margin-top: 0; }
 
             <div class="composer-actions">
               <button id="send" disabled>
+                Отправить ответ
+              </button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <section id="page-suggestions" hidden>
+      <p id="ideaLoadStatus" class="muted" role="status"></p>
+      <div class="chat-layout">
+
+        <div class="dialogs">
+          <div class="dialogs-header">
+            <h3>Диалоги</h3>
+            <input id="ideaSearch"
+              placeholder="Поиск по ID игрока">
+          </div>
+          <div id="ideaPlayerList"></div>
+        </div>
+
+        <div class="chat">
+          <div class="chat-header">
+            <strong id="ideaChatName">Выберите игрока</strong>
+            <div id="ideaPlayerId"></div>
+          </div>
+
+          <div id="ideaMessages">
+            <div class="empty">
+              Выберите диалог для просмотра предложений
+            </div>
+          </div>
+
+          <div class="composer">
+            <textarea id="ideaReply"
+              placeholder="Напишите ответ на русском..."
+              maxlength="10000" disabled></textarea>
+            <label class="reply-language-label" for="ideaLanguage">Язык ответа: автоматически, либо укажите код при необходимости</label>
+            <input id="ideaLanguage" maxlength="20" placeholder="Авто (например, es, en, uk)" disabled>
+
+            <p id="ideaStatus" role="status"></p>
+            <div class="composer-actions">
+              <button id="ideaSend" disabled>
                 Отправить ответ
               </button>
             </div>
@@ -851,6 +903,7 @@ async function translateOldMessage(id, button) {
 const pages = {
   home: "Главная",
   support: "Служба поддержки",
+  suggestions: "Предложения игроков",
   players: "Игроки",
   levels: "Уровни",
   statistics: "Статистика",
@@ -902,6 +955,8 @@ function showPage(page) {
     markRead();
   }
 
+  if (page === "suggestions") suggestions.open();
+
   if (page === "players") { renderPlayers(); refreshProgress(); refreshBalance(); }
   if (page === "transactions") refreshTransactions();
   if (page === "levels") refreshLevels();
@@ -917,6 +972,7 @@ function showLogin() {
   clearTransactions();
   generation++;
   admin = false;
+  suggestions.reset();
   clearLevels();
   clearInterval(timer);
 
@@ -1327,6 +1383,7 @@ async function markRead() {
 }
 
 async function refresh() {
+  if (admin) suggestions.refresh();
   if (admin && currentPage === "levels") refreshLevels();
   if (!admin || loading) return;
 
@@ -1947,6 +2004,273 @@ $("levelForm").onsubmit = async event => {
     }
   }
 };
+
+// Independent suggestions inbox; no shared support-chat state.
+const suggestions = (() => {
+  const fields = "id,player_id,sender,message,created_at,is_read,is_auto_reply,suggestion_message_translations(message_id,language_code,russian_text,confidence)";
+  let rows = [], selected = "", signature = "", revision = 0;
+  let loading = false, reload = false, sending = false, marking = false;
+  const drafts = new Map(), attempts = new Map(), translationsPending = new Set();
+  const active = () => admin && currentPage === "suggestions";
+  const valid = session => admin && generation === session;
+  const translation = row => {
+    const t = row?.suggestion_message_translations;
+    return Array.isArray(t) ? t[0] : t;
+  };
+  const feedback = message => { $("ideaStatus").textContent = message || ""; };
+  const ordered = data => [...data].sort((a,b) =>
+    Date.parse(b.created_at) - Date.parse(a.created_at) || b.id.localeCompare(a.id));
+  function controls() {
+    $("ideaReply").disabled = !admin || !selected;
+    $("ideaLanguage").disabled = !admin || !selected;
+    $("ideaSend").disabled = !admin || !selected || sending;
+  }
+  function renderDialogs() {
+    const map = new Map();
+    let totalUnread = 0;
+    for (const row of rows) {
+      if (!map.has(row.player_id)) map.set(row.player_id, { id: row.player_id, latest: row, unread: 0 });
+      if (row.sender === "player" && row.is_read === false) {
+        map.get(row.player_id).unread++;
+        totalUnread++;
+      }
+    }
+    $("navIdeaUnread").textContent = totalUnread;
+    $("navIdeaUnread").hidden = totalUnread === 0;
+    const list = $("ideaPlayerList");
+    const search = $("ideaSearch").value.trim().toLowerCase();
+    list.replaceChildren();
+    for (const dialog of map.values()) {
+      if (!dialog.id.toLowerCase().includes(search)) continue;
+      const button = element("button", "dialog");
+      if (dialog.id === selected) button.classList.add("selected");
+      if (dialog.unread) button.classList.add("unread");
+      const title = element("div", "dialog-title");
+      title.append(element("strong", "", "Игрок " + dialog.id.slice(0,8)));
+      if (dialog.unread) title.append(element("span", "badge", dialog.unread));
+      const latest = dialog.latest;
+      button.append(title, element("div","preview",
+        (latest.sender === "support" ? "Вы: " : "") +
+        (translation(latest)?.russian_text || latest.message)),
+        element("div","small-date",formatDate(latest.created_at)));
+      button.onclick = () => select(dialog.id);
+      list.append(button);
+    }
+    if (!list.children.length) list.append(element("div","empty","Предложений нет"));
+  }
+  function renderMessages(force = false) {
+    if (!active()) return;
+    const container = $("ideaMessages");
+    if (!selected) {
+      container.replaceChildren(element("div","empty","Выберите диалог для просмотра предложений"));
+      return;
+    }
+    const messages = rows.filter(row => row.player_id === selected).reverse();
+    const next = selected + JSON.stringify(messages.map(row =>
+      [row.id,row.message,row.is_read,row.is_auto_reply,translation(row),translationsPending.has(row.id)]));
+    if (!force && signature === next) return;
+    const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 100;
+    signature = next;
+    container.replaceChildren();
+    for (const row of messages) {
+      const outgoing = row.sender === "support";
+      const bubble = element("div","message " + (outgoing ? "support" : "player"));
+      if (!outgoing && row.is_read === false) bubble.classList.add("new-message");
+      bubble.append(element("strong","",outgoing
+        ? (row.is_auto_reply ? "VELOURA · автоответ" : "VELOURA") : "Игрок"));
+      const t = translation(row);
+      if (t?.russian_text) {
+        bubble.append(element("div","",t.russian_text));
+        if (t.russian_text !== row.message) {
+          const original = element("div","translation-original");
+          original.append(element("span","translation-label",
+            (outgoing ? "Отправлено игроку" : "Оригинал") + " · " + t.language_code),
+            element("div","",row.message));
+          bubble.append(original);
+        }
+      } else {
+        bubble.append(element("div","",row.message));
+        const button = element("button","translate-old","Перевести на русский");
+        button.disabled = translationsPending.has(row.id);
+        button.onclick = () => translateMessage(row.id);
+        bubble.append(button);
+      }
+      bubble.append(element("div","date",formatDate(row.created_at)));
+      container.append(bubble);
+    }
+    if (!messages.length) container.append(element("div","empty","Сообщений нет"));
+    if (force || nearBottom) container.scrollTop = container.scrollHeight;
+  }
+  function select(id) {
+    if (!active() || !rows.some(row => row.player_id === id)) return;
+    if (selected) drafts.set(selected,{message:$("ideaReply").value, language:$("ideaLanguage").value});
+    selected = id;
+    $("ideaChatName").textContent = "Игрок " + id.slice(0,8);
+    $("ideaPlayerId").textContent = id;
+    const draft = drafts.get(id);
+    $("ideaReply").value = draft?.message || "";
+    $("ideaLanguage").value = draft?.language || "";
+    controls();
+    renderDialogs();
+    renderMessages(true);
+    markRead();
+  }
+  async function request(payload, session) {
+    const {data,error} = await db.auth.getSession();
+    const token = data?.session?.access_token;
+    if (!valid(session) || error || !token) throw new Error("Войдите в админку заново.");
+    const res = await fetch(SUPABASE_URL + "/functions/v1/suggestion-admin-reply",{
+      method:"POST",
+      headers:{"Authorization":"Bearer " + token,"apikey":SUPABASE_PUBLIC_KEY,"Content-Type":"application/json"},
+      body:JSON.stringify(payload)
+    });
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(result.error || "Ошибка запроса: HTTP " + res.status);
+    return result;
+  }
+  async function translateMessage(id) {
+    if (!active() || translationsPending.has(id)) return;
+    const session = generation;
+    translationsPending.add(id);
+    renderMessages();
+    try {
+      const result = await request({action:"translate",message_id:id},session);
+      if (!valid(session)) return;
+      if (!result.translation?.russian_text || result.translation.message_id !== id)
+        throw new Error("Перевод не получен.");
+      revision++;
+      const row = rows.find(row => row.id === id);
+      if (row) row.suggestion_message_translations = result.translation;
+      renderDialogs();
+      feedback("");
+    } catch(error) {
+      if (valid(session)) feedback(error.message);
+    } finally {
+      if (valid(session)) {
+        translationsPending.delete(id);
+        renderMessages();
+      }
+    }
+  }
+  async function markRead() {
+    if (!active() || !selected || document.hidden || marking) return;
+    const session = generation, player = selected;
+    const ids = rows.filter(row => row.player_id === player && row.sender === "player" && row.is_read === false).map(row => row.id);
+    if (!ids.length) return;
+    marking = true;
+    try {
+      for (let i=0;i<ids.length;i+=100) {
+        if (!valid(session) || !active() || document.hidden || selected !== player) break;
+        const {data,error} = await db.from("suggestion_messages")
+          .update({is_read:true}).eq("player_id",player).eq("sender","player")
+          .in("id",ids.slice(i,i+100)).select("id");
+        if (!valid(session)) return;
+        if (error) throw error;
+        const updated = new Set(data.map(row => row.id));
+        revision++;
+        for (const row of rows) if (updated.has(row.id)) row.is_read = true;
+        renderDialogs();
+        renderMessages();
+      }
+    } catch(error) {
+      if (valid(session)) feedback("Статус прочтения: " + error.message);
+    } finally {
+      if (valid(session)) {
+        marking = false;
+        if (active() && selected !== player) markRead();
+      }
+    }
+  }
+  async function refresh() {
+    if (!admin) return;
+    if (loading) { reload = true; return; }
+    loading = true;
+    const session = generation, startRevision = revision;
+    try {
+      const collected = new Map();
+      for (let offset=0;;offset+=500) {
+        const {data,error} = await db.from("suggestion_messages").select(fields)
+          .order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+499);
+        if (!valid(session)) return;
+        if (error) throw error;
+        for (const row of data) collected.set(row.id,row);
+        if (data.length < 500) break;
+      }
+      if (revision !== startRevision) { reload = true; return; }
+      rows = ordered(collected.values());
+      $("ideaLoadStatus").textContent = "Обновлено: " + new Date().toLocaleTimeString();
+      renderDialogs();
+      renderMessages();
+      await markRead();
+    } catch(error) {
+      if (valid(session)) {
+        $("ideaLoadStatus").textContent = "Ошибка загрузки предложений: " + error.message;
+      }
+    } finally {
+      if (valid(session)) {
+        loading = false;
+        if (reload) { reload = false; refresh(); }
+      }
+    }
+  }
+  async function send() {
+    if (!active() || !selected || sending) return;
+    const player = selected, session = generation;
+    const message = $("ideaReply").value.trim(), language = $("ideaLanguage").value.trim();
+    if (!message) { feedback("Напишите сообщение."); return; }
+    if (language && !/^[A-Za-z0-9-]{1,20}$/.test(language)) {
+      feedback("Укажите корректный код языка или оставьте поле пустым."); return;
+    }
+    let attempt = attempts.get(player);
+    if (!attempt || attempt.message !== message) {
+      if (attempt && !confirm("Предыдущая отправка не подтверждена. Проверьте диалог перед отправкой другого текста. Отправить новый ответ?")) return;
+      attempt = {id:crypto.randomUUID(),message};
+      attempts.set(player,attempt);
+    }
+    sending = true;
+    controls();
+    feedback("Перевод и отправка...");
+    try {
+      const result = await request({action:"send",id:attempt.id,player_id:player,message,...(language ? {language} : {})},session);
+      if (!valid(session)) return;
+      const row = result.message;
+      if (!result.success || !row || row.id !== attempt.id || row.player_id !== player || row.sender !== "support")
+        throw new Error("Отправка не подтверждена.");
+      attempts.delete(player);
+      const draft = drafts.get(player);
+      if (draft?.message.trim() === message) drafts.set(player,{...draft,message:""});
+      if (selected === player && $("ideaReply").value.trim() === message) $("ideaReply").value = "";
+      revision++;
+      rows = ordered([row,...rows.filter(item => item.id !== row.id)]);
+      renderDialogs();
+      renderMessages(selected === player);
+      feedback("");
+      refresh();
+    } catch(error) {
+      if (valid(session)) feedback(error.message);
+    } finally {
+      if (valid(session)) { sending = false; controls(); }
+    }
+  }
+  function reset() {
+    rows = []; selected = ""; signature = ""; revision++;
+    loading = reload = sending = marking = false;
+    drafts.clear(); attempts.clear(); translationsPending.clear();
+    ["ideaSearch","ideaReply","ideaLanguage"].forEach(id => $(id).value = "");
+    ["ideaPlayerList","ideaMessages"].forEach(id => $(id).replaceChildren());
+    $("ideaChatName").textContent = "Выберите игрока";
+    $("ideaPlayerId").textContent = "";
+    $("navIdeaUnread").hidden = true;
+    $("navIdeaUnread").textContent = "0";
+    $("ideaLoadStatus").textContent = "";
+    feedback("");
+    controls();
+  }
+  function open() { renderDialogs(); renderMessages(true); controls(); refresh(); }
+  $("ideaSearch").oninput = renderDialogs;
+  $("ideaSend").onclick = send;
+  return {open,refresh,reset};
+})();
 
 checkAdmin();
 </script>
